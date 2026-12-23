@@ -1,5 +1,7 @@
-use "bit -> container" from "ctr"
-use "bit -> colors"
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
 
 mod utils
 mod ui
@@ -18,13 +20,13 @@ fn name_cell(names: [string]) -> string is
 end
 
 ;; hco images [-q] [-a]
-pub fn cmd_images(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_images(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, [], false)
-    let all: [ctr::image::ImageInfo] = ctr::image_list(s)
+    let all: [image::ImageInfo] = ctr::image_list(s)
     if args::flag(p, ["-q", "--quiet"]) is
         let mut i: int = 0
         while i < array_len(all) is
-            write(utils::short_id(all[i].ii_id))
+            writeln(utils::short_id(all[i].ii_id))
             i += 1
         end
         return 0
@@ -38,7 +40,7 @@ pub fn cmd_images(s: ctr::store::Store, argv: [string]) -> int is
     let mut total: int = 0
     let mut i2: int = 0
     while i2 < array_len(all) is
-        let im: ctr::image::ImageInfo = all[i2]
+        let im: image::ImageInfo = all[i2]
         t = ui::add_row(t, [name_cell(im.ii_names), colors::theme::code(utils::short_id(im.ii_id)), utils::human_bytes(im.ii_size), to_string(im.ii_layers), im.ii_arch, ui::muted(short_created(im.ii_created))])
         total = total + im.ii_size
         i2 += 1
@@ -50,7 +52,7 @@ pub fn cmd_images(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco pull IMAGE...
-pub fn cmd_pull(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_pull(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, [], false)
     let refs: [string] = args::pos(p)
     if array_len(refs) == 0 is return ui::fail_hint("usage: hco pull IMAGE...", "example: hco pull alpine:3.20") end
@@ -85,7 +87,7 @@ fn validation_image(r: string) -> string is
 end
 
 ;; hco rmi [-f] IMAGE...
-pub fn cmd_rmi(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_rmi(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, [], false)
     let force: bool = args::flag(p, ["-f", "--force"])
     let refs: [string] = args::pos(p)
@@ -107,7 +109,7 @@ pub fn cmd_rmi(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco tag SOURCE NEW_NAME
-pub fn cmd_tag(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_tag(s: store::Store, argv: [string]) -> int is
     if array_len(argv) != 2 is return ui::fail("usage: hco tag SOURCE NEW_NAME") end
     if ctr::image_tag(s, argv[0], argv[1]) is
         ui::success(argv[0] + " " + colors::theme::muted("→") + " " + argv[1])
@@ -117,7 +119,7 @@ pub fn cmd_tag(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco image inspect IMAGE [--raw]
-pub fn cmd_inspect(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_inspect(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, [], false)
     let r: string = args::pos_at(p, 0)
     if r == "" is return ui::fail("usage: hco image inspect IMAGE [--raw]") end
@@ -125,13 +127,13 @@ pub fn cmd_inspect(s: ctr::store::Store, argv: [string]) -> int is
     if args::flag(p, ["--raw"]) is
         let raw: string = ctr::image_inspect(s, r)
         if utils::tool_exists("jq") is
-            write(utils::capture("printf '%s' " + utils::sq(raw) + " | jq ."))
+            writeln(utils::capture("printf '%s' " + utils::sq(raw) + " | jq ."))
         else is
-            write(raw)
+            writeln(raw)
         end
         return 0
     end
-    let cfg: ctr::image::ImageConfig = ctr::image_config(s, r)
+    let cfg: image::ImageConfig = ctr::image_config(s, r)
     ui::title("image " + r)
     ui::kv("Id", colors::theme::code(ctr::image_resolve(s, r)))
     ui::kv("Platform", cfg.ic_os + "/" + cfg.ic_arch)
@@ -150,15 +152,15 @@ pub fn cmd_inspect(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco history IMAGE
-pub fn cmd_history(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_history(s: store::Store, argv: [string]) -> int is
     if array_len(argv) != 1 is return ui::fail("usage: hco history IMAGE") end
     if backend::resolve_image(s, argv[0]) == "" is return 1 end
-    let cfg: ctr::image::ImageConfig = ctr::image_config(s, argv[0])
+    let cfg: image::ImageConfig = ctr::image_config(s, argv[0])
     ui::title("history of " + argv[0])
     let mut i: int = array_len(cfg.ic_history) - 1
     let mut n: int = 1
     while i >= 0 is
-        write("  " + colors::theme::muted(colors::util::pad_left(to_string(n), 3)) + "  " + utils::head_before(cfg.ic_history[i], "\n"))
+        writeln("  " + colors::theme::muted(colors::util::pad_left(to_string(n), 3)) + "  " + utils::head_before(cfg.ic_history[i], "\n"))
         n += 1
         i -= 1
     end
@@ -166,7 +168,7 @@ pub fn cmd_history(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco build [-t TAG] [-f FILE] [--build-arg K=V]... [--net MODE] [CONTEXT]
-pub fn cmd_build(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_build(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["-t", "--tag", "-f", "--file", "--build-arg", "--net", "--network"], false)
     let ctx: string = utils::or_default(args::pos_at(p, 0), ".")
     let tag: string = args::get(p, ["-t", "--tag"])
@@ -183,7 +185,7 @@ pub fn cmd_build(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco save IMAGE DIR   |   hco load DIR [NAME]   |   hco import TAR NAME
-pub fn cmd_save(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_save(s: store::Store, argv: [string]) -> int is
     if array_len(argv) != 2 is return ui::fail("usage: hco save IMAGE DIR") end
     if ctr::image_export(s, argv[0], argv[1]) is
         ui::success("saved " + argv[0] + " to " + colors::bold(argv[1]))
@@ -192,7 +194,7 @@ pub fn cmd_save(s: ctr::store::Store, argv: [string]) -> int is
     return ui::fail("cannot export " + argv[0])
 end
 
-pub fn cmd_load(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_load(s: store::Store, argv: [string]) -> int is
     if array_len(argv) < 1 is return ui::fail("usage: hco load DIR [NAME]") end
     let name: string = if array_len(argv) > 1 then argv[1] else "" end
     let id: string = ctr::image_load(s, argv[0], name)
@@ -201,7 +203,7 @@ pub fn cmd_load(s: ctr::store::Store, argv: [string]) -> int is
     return 0
 end
 
-pub fn cmd_import(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_import(s: store::Store, argv: [string]) -> int is
     if array_len(argv) != 2 is return ui::fail("usage: hco import ROOTFS.tar NAME") end
     let id: string = ctr::image_import(s, argv[0], argv[1])
     if id == "" is return ui::fail("cannot import " + argv[0]) end
@@ -210,7 +212,7 @@ pub fn cmd_import(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco push SOURCE DESTINATION
-pub fn cmd_push(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_push(s: store::Store, argv: [string]) -> int is
     if array_len(argv) != 2 is return ui::fail("usage: hco push SOURCE DESTINATION") end
     ui::step(1, 1, "pushing " + argv[0] + " → " + colors::bold(argv[1]))
     if ctr::image_push(s, argv[0], argv[1]) is
@@ -221,7 +223,7 @@ pub fn cmd_push(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco login REGISTRY -u USER [--password-stdin]
-pub fn cmd_login(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_login(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["-u", "--username", "-p", "--password"], false)
     let host: string = args::pos_at(p, 0)
     if host == "" is return ui::fail("usage: hco login REGISTRY -u USER [--password-stdin]") end
@@ -244,7 +246,7 @@ pub fn cmd_login(s: ctr::store::Store, argv: [string]) -> int is
     return ui::fail("login to " + host + " failed")
 end
 
-pub fn cmd_logout(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_logout(s: store::Store, argv: [string]) -> int is
     if array_len(argv) != 1 is return ui::fail("usage: hco logout REGISTRY") end
     if ctr::registry_logout(s, argv[0]) is
         ui::success("logged out of " + argv[0])
@@ -254,7 +256,7 @@ pub fn cmd_logout(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco image prune — drops unreferenced blobs and layers.
-pub fn cmd_prune(s: ctr::store::Store) -> int is
+pub fn cmd_prune(s: store::Store) -> int is
     let before: int = utils::dir_size(s.st_root + "/blobs") + utils::dir_size(s.st_root + "/layers")
     ctr::image_gc(s)
     let after: int = utils::dir_size(s.st_root + "/blobs") + utils::dir_size(s.st_root + "/layers")
