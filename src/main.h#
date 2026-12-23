@@ -1,5 +1,7 @@
-use "bit -> container" from "ctr"
-use "bit -> colors"
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
 
 mod utils
 mod ui
@@ -10,18 +12,19 @@ mod db
 mod config
 mod validation
 mod sandbox
-mod image
-mod container
+mod imgcmd
+mod ctrcmd
 mod pod
 mod volume
-mod network
+mod netcmd
 mod cni
 mod metrics
-mod seccomp
+mod seccmd
 mod stack
 mod system
 mod tls
 mod api
+mod generate
 
 extern static [c] is
     fn exit(code: int)
@@ -31,7 +34,7 @@ fn help_all() -> int is
     ui::banner(system::version())
     ui::out("  " + colors::bold("hco") + " [global options] " + colors::fg::deepskyblue("COMMAND") + " [options]")
     ui::help_group("Containers")
-    ui::help_cmd("run", "IMAGE [CMD...]", "create and start a container (-d --rm --name -p -v -e -m --cpus ...)")
+    ui::help_cmd("run", "IMAGE [CMD...]", "create and start a container (-d -it --rm --name -p -v -e -m --seccomp --tmpfs ...)")
     ui::help_cmd("create", "IMAGE [CMD...]", "create without starting")
     ui::help_cmd("start", "CONTAINER...", "start stopped containers")
     ui::help_cmd("stop", "CONTAINER...", "stop gracefully (-t seconds)")
@@ -40,7 +43,7 @@ fn help_all() -> int is
     ui::help_cmd("rm", "CONTAINER...", "remove (-f to force)")
     ui::help_cmd("ps", "[-a] [-q]", "list containers (--pod, --status)")
     ui::help_cmd("logs", "CONTAINER", "console output (-f, --tail N)")
-    ui::help_cmd("exec", "CONTAINER CMD...", "run a command inside (-e -u -w)")
+    ui::help_cmd("exec", "CONTAINER CMD...", "run a command inside (-it -e -u -w)")
     ui::help_cmd("inspect", "CONTAINER", "details (--raw for JSON)")
     ui::help_cmd("top", "CONTAINER", "processes in the container")
     ui::help_cmd("stats", "[CONTAINER...]", "CPU / memory / pids bars (-w to watch)")
@@ -64,6 +67,7 @@ fn help_all() -> int is
     ui::help_cmd("preset", "ls | show NAME", "hardening presets (--preset NAME)")
     ui::help_cmd("seccomp", "SUBCOMMAND", "profiles and runc/crun launcher")
     ui::help_group("Service")
+    ui::help_cmd("generate", "systemd NAME", "print a systemd unit for a container")
     ui::help_cmd("serve", "[--bind H:P] [--tls]", "REST API (needs socat)")
     ui::help_cmd("api", "token", "API bearer token")
     ui::help_cmd("tls", "init | show", "self-signed certificate")
@@ -110,64 +114,65 @@ fn cmd_preset(argv: [string]) -> int is
     return ui::fail("unknown preset command: " + argv[0])
 end
 
-fn cmd_image(s: ctr::store::Store, argv: [string]) -> int is
+fn cmd_image(s: store::Store, argv: [string]) -> int is
     if array_len(argv) == 0 is return ui::fail_hint("usage: hco image SUBCOMMAND", "ls pull rm inspect history prune tag build save load import push") end
     let sub: string = argv[0]
     let rest: [string] = args::argv_tail(argv, 1)
-    if sub == "ls" || sub == "list" is return image::cmd_images(s, rest) end
-    if sub == "pull" is return image::cmd_pull(s, rest) end
-    if sub == "rm" || sub == "remove" is return image::cmd_rmi(s, rest) end
-    if sub == "inspect" is return image::cmd_inspect(s, rest) end
-    if sub == "history" is return image::cmd_history(s, rest) end
-    if sub == "prune" is return image::cmd_prune(s) end
-    if sub == "tag" is return image::cmd_tag(s, rest) end
-    if sub == "build" is return image::cmd_build(s, rest) end
-    if sub == "save" is return image::cmd_save(s, rest) end
-    if sub == "load" is return image::cmd_load(s, rest) end
-    if sub == "import" is return image::cmd_import(s, rest) end
-    if sub == "push" is return image::cmd_push(s, rest) end
+    if sub == "ls" || sub == "list" is return imgcmd::cmd_images(s, rest) end
+    if sub == "pull" is return imgcmd::cmd_pull(s, rest) end
+    if sub == "rm" || sub == "remove" is return imgcmd::cmd_rmi(s, rest) end
+    if sub == "inspect" is return imgcmd::cmd_inspect(s, rest) end
+    if sub == "history" is return imgcmd::cmd_history(s, rest) end
+    if sub == "prune" is return imgcmd::cmd_prune(s) end
+    if sub == "tag" is return imgcmd::cmd_tag(s, rest) end
+    if sub == "build" is return imgcmd::cmd_build(s, rest) end
+    if sub == "save" is return imgcmd::cmd_save(s, rest) end
+    if sub == "load" is return imgcmd::cmd_load(s, rest) end
+    if sub == "import" is return imgcmd::cmd_import(s, rest) end
+    if sub == "push" is return imgcmd::cmd_push(s, rest) end
     return ui::fail("unknown image command: " + sub)
 end
 
-fn dispatch(s: ctr::store::Store, cmd: string, rest: [string]) -> int is
-    if cmd == "run" is return container::cmd_run(s, rest) end
-    if cmd == "create" is return container::cmd_create(s, rest) end
-    if cmd == "start" is return container::cmd_start(s, rest) end
-    if cmd == "stop" is return container::cmd_stop(s, rest) end
-    if cmd == "restart" is return container::cmd_restart(s, rest) end
-    if cmd == "kill" is return container::cmd_kill(s, rest) end
-    if cmd == "rm" is return container::cmd_rm(s, rest) end
-    if cmd == "ps" || cmd == "ls" is return container::cmd_ps(s, rest) end
-    if cmd == "logs" is return container::cmd_logs(s, rest) end
-    if cmd == "exec" is return container::cmd_exec(s, rest) end
-    if cmd == "inspect" is return container::cmd_inspect(s, rest) end
-    if cmd == "wait" is return container::cmd_wait(s, rest) end
-    if cmd == "rename" is return container::cmd_rename(s, rest) end
-    if cmd == "prune" is return container::cmd_prune(s, rest) end
-    if cmd == "health" is return container::cmd_health(s, rest) end
-    if cmd == "supervise" is return container::cmd_supervise(s, rest) end
+fn dispatch(s: store::Store, cmd: string, rest: [string]) -> int is
+    if cmd == "run" is return ctrcmd::cmd_run(s, rest) end
+    if cmd == "create" is return ctrcmd::cmd_create(s, rest) end
+    if cmd == "start" is return ctrcmd::cmd_start(s, rest) end
+    if cmd == "stop" is return ctrcmd::cmd_stop(s, rest) end
+    if cmd == "restart" is return ctrcmd::cmd_restart(s, rest) end
+    if cmd == "kill" is return ctrcmd::cmd_kill(s, rest) end
+    if cmd == "rm" is return ctrcmd::cmd_rm(s, rest) end
+    if cmd == "ps" || cmd == "ls" is return ctrcmd::cmd_ps(s, rest) end
+    if cmd == "logs" is return ctrcmd::cmd_logs(s, rest) end
+    if cmd == "exec" is return ctrcmd::cmd_exec(s, rest) end
+    if cmd == "inspect" is return ctrcmd::cmd_inspect(s, rest) end
+    if cmd == "wait" is return ctrcmd::cmd_wait(s, rest) end
+    if cmd == "rename" is return ctrcmd::cmd_rename(s, rest) end
+    if cmd == "prune" is return ctrcmd::cmd_prune(s, rest) end
+    if cmd == "health" is return ctrcmd::cmd_health(s, rest) end
+    if cmd == "supervise" is return ctrcmd::cmd_supervise(s, rest) end
     if cmd == "top" is return metrics::cmd_top(s, rest) end
     if cmd == "stats" is return metrics::cmd_stats(s, rest) end
     if cmd == "metrics" is return metrics::cmd_metrics(s) end
-    if cmd == "port" is return network::cmd_port(s, rest) end
-    if cmd == "images" is return image::cmd_images(s, rest) end
-    if cmd == "pull" is return image::cmd_pull(s, rest) end
-    if cmd == "rmi" is return image::cmd_rmi(s, rest) end
-    if cmd == "tag" is return image::cmd_tag(s, rest) end
-    if cmd == "history" is return image::cmd_history(s, rest) end
-    if cmd == "build" is return image::cmd_build(s, rest) end
-    if cmd == "save" is return image::cmd_save(s, rest) end
-    if cmd == "load" is return image::cmd_load(s, rest) end
-    if cmd == "import" is return image::cmd_import(s, rest) end
-    if cmd == "push" is return image::cmd_push(s, rest) end
-    if cmd == "login" is return image::cmd_login(s, rest) end
-    if cmd == "logout" is return image::cmd_logout(s, rest) end
+    if cmd == "port" is return netcmd::cmd_port(s, rest) end
+    if cmd == "images" is return imgcmd::cmd_images(s, rest) end
+    if cmd == "pull" is return imgcmd::cmd_pull(s, rest) end
+    if cmd == "rmi" is return imgcmd::cmd_rmi(s, rest) end
+    if cmd == "tag" is return imgcmd::cmd_tag(s, rest) end
+    if cmd == "history" is return imgcmd::cmd_history(s, rest) end
+    if cmd == "build" is return imgcmd::cmd_build(s, rest) end
+    if cmd == "save" is return imgcmd::cmd_save(s, rest) end
+    if cmd == "load" is return imgcmd::cmd_load(s, rest) end
+    if cmd == "import" is return imgcmd::cmd_import(s, rest) end
+    if cmd == "push" is return imgcmd::cmd_push(s, rest) end
+    if cmd == "login" is return imgcmd::cmd_login(s, rest) end
+    if cmd == "logout" is return imgcmd::cmd_logout(s, rest) end
     if cmd == "image" is return cmd_image(s, rest) end
     if cmd == "pod" is return pod::cmd_pod(s, rest) end
     if cmd == "volume" is return volume::cmd_volume(s, rest) end
-    if cmd == "network" is return network::cmd_network(s, rest) end
-    if cmd == "seccomp" is return seccomp::cmd_seccomp(s, rest) end
+    if cmd == "network" is return netcmd::cmd_network(s, rest) end
+    if cmd == "seccomp" is return seccmd::cmd_seccomp(s, rest) end
     if cmd == "preset" is return cmd_preset(rest) end
+    if cmd == "generate" is return generate::cmd_generate(s, rest) end
     if cmd == "up" is return stack::cmd_up(s, rest) end
     if cmd == "down" is return stack::cmd_down(s, rest) end
     if cmd == "serve" is return api::cmd_serve(s, rest) end
