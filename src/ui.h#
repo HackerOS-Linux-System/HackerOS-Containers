@@ -1,15 +1,17 @@
-use "bit -> colors"
+using: 2027
+
+get [bit::colors]
 
 mod utils
 
 ;; ── Output primitives ────────────────────────────────────────────────────────
 
 pub fn out(s: string) is
-    write(s)
+    writeln(s)
 end
 
 pub fn blank() is
-    write("")
+    writeln("")
 end
 
 pub fn disable_color() is
@@ -28,47 +30,47 @@ pub fn banner(version: string) is
     ]
     let mut i: int = 0
     while i < array_len(art) is
-        write(colors::gradient::text(art[i], "deepskyblue", "mediumpurple"))
+        writeln(colors::gradient::text(art[i], "deepskyblue", "mediumpurple"))
         i += 1
     end
-    write("  " + colors::bold(colors::fg::deepskyblue("Containers")) + colors::theme::muted("  v" + version + "  ·  powered by container + colors"))
+    writeln("  " + colors::bold(colors::fg::deepskyblue("Containers")) + colors::theme::muted("  v" + version + "  ·  powered by container + colors"))
     blank()
 end
 
 pub fn title(msg: string) is
-    write(colors::gradient::text("▍" + msg, "deepskyblue", "mediumpurple"))
+    writeln(colors::gradient::text("▍" + msg, "deepskyblue", "mediumpurple"))
 end
 
 pub fn section(msg: string) is
     blank()
-    write(colors::bold(colors::fg::deepskyblue(msg)))
-    write(colors::theme::muted(string_repeat("─", utils::max_int(colors::util::visible_len(msg), 12))))
+    writeln(colors::bold(colors::fg::deepskyblue(msg)))
+    writeln(colors::theme::muted(string_repeat("─", utils::max_int(colors::util::visible_len(msg), 12))))
 end
 
 ;; ── Messages ─────────────────────────────────────────────────────────────────
 
 pub fn success(msg: string) is
-    write(colors::theme::success(msg))
+    writeln(colors::theme::success(msg))
 end
 
 pub fn error(msg: string) is
-    write(colors::theme::error(msg))
+    writeln(colors::theme::error(msg))
 end
 
 pub fn warn(msg: string) is
-    write(colors::theme::warning(msg))
+    writeln(colors::theme::warning(msg))
 end
 
 pub fn info(msg: string) is
-    write(colors::theme::info(msg))
+    writeln(colors::theme::info(msg))
 end
 
 pub fn hint(msg: string) is
-    write(colors::theme::hint(msg))
+    writeln(colors::theme::hint(msg))
 end
 
 pub fn step(n: int, total: int, msg: string) is
-    write(colors::theme::step(n, total, msg))
+    writeln(colors::theme::step(n, total, msg))
 end
 
 pub fn muted(msg: string) -> string is
@@ -77,20 +79,20 @@ end
 
 ;; Prints an error and returns exit code 1 so callers can `return ui::fail(...)`.
 pub fn fail(msg: string) -> int is
-    write(colors::theme::error(msg))
+    writeln(colors::theme::error(msg))
     return 1
 end
 
 pub fn fail_hint(msg: string, hint_text: string) -> int is
-    write(colors::theme::error(msg))
-    write(colors::theme::hint(hint_text))
+    writeln(colors::theme::error(msg))
+    writeln(colors::theme::hint(hint_text))
     return 1
 end
 
 ;; ── Key / value blocks ───────────────────────────────────────────────────────
 
 pub fn kv(key: string, value: string) is
-    write("  " + colors::util::pad_right(colors::theme::key(key), 16) + " " + value)
+    writeln("  " + colors::util::pad_right(colors::theme::key(key), 16) + " " + value)
 end
 
 pub fn kv_list(key: string, values: [string]) is
@@ -101,7 +103,7 @@ pub fn kv_list(key: string, values: [string]) is
     kv(key, values[0])
     let mut i: int = 1
     while i < array_len(values) is
-        write("  " + string_repeat(" ", 17) + values[i])
+        writeln("  " + string_repeat(" ", 17) + values[i])
         i += 1
     end
 end
@@ -132,11 +134,11 @@ end
 
 pub fn check_line(label: string, good: bool, detail: string) is
     let mark: string = if good then colors::theme::ok_badge() else colors::theme::fail_badge() end
-    write("  " + mark + " " + colors::util::pad_right(label, 22) + " " + colors::theme::muted(detail))
+    writeln("  " + mark + " " + colors::util::pad_right(label, 22) + " " + colors::theme::muted(detail))
 end
 
 pub fn warn_line(label: string, detail: string) is
-    write("  " + colors::theme::warn_badge() + " " + colors::util::pad_right(label, 22) + " " + colors::theme::muted(detail))
+    writeln("  " + colors::theme::warn_badge() + " " + colors::util::pad_right(label, 22) + " " + colors::theme::muted(detail))
 end
 
 ;; ── Bars ─────────────────────────────────────────────────────────────────────
@@ -206,14 +208,14 @@ pub fn print_table(t: Table) is
         head = head + colors::util::pad_right(colors::bold(colors::fg::deepskyblue(t.t_head[c])), widths[c]) + "  "
         c += 1
     end
-    write(head)
+    writeln(head)
     let mut total: int = 0
     c = 0
     while c < cols is
         total = total + widths[c] + 2
         c += 1
     end
-    write(colors::theme::muted(string_repeat("─", total)))
+    writeln(colors::theme::muted(string_repeat("─", total)))
     let mut r2: int = 0
     while r2 < array_len(t.t_rows) is
         let mut line: string = ""
@@ -224,7 +226,7 @@ pub fn print_table(t: Table) is
             line = line + colors::util::pad_right(cell, widths[k]) + "  "
             k += 1
         end
-        write(line)
+        writeln(line)
         r2 += 1
     end
 end
@@ -232,7 +234,7 @@ end
 ;; ── Confirmation ─────────────────────────────────────────────────────────────
 
 pub fn confirm(question: string) -> bool is
-    write(colors::theme::warning(question + " [y/N] "))
+    writeln(colors::theme::warning(question + " [y/N] "))
     let ans: string = string_lower(string_trim(env_read_line()))
     return ans == "y" || ans == "yes"
 end
@@ -241,9 +243,9 @@ end
 
 pub fn help_group(name: string) is
     blank()
-    write(colors::bold(colors::fg::gold(name)))
+    writeln(colors::bold(colors::fg::gold(name)))
 end
 
 pub fn help_cmd(cmd: string, args: string, desc: string) is
-    write("  " + colors::util::pad_right(colors::fg::deepskyblue(cmd), 11) + colors::util::pad_right(colors::theme::muted(args), 24) + desc)
+    writeln("  " + colors::util::pad_right(colors::fg::deepskyblue(cmd), 11) + colors::util::pad_right(colors::theme::muted(args), 24) + desc)
 end
