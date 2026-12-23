@@ -1,12 +1,14 @@
-use "bit -> container" from "ctr"
-use "bit -> colors"
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
 
 mod utils
 mod ui
 mod args
 mod backend
 mod config
-mod container
+mod ctrcmd
 mod db
 mod validation
 
@@ -49,7 +51,7 @@ fn ordered(entries: [string]) -> [string] is
 end
 
 fn service_argv(entries: [string], svc: string, stack: string) -> [string] is
-    let mut a: [string] = ["-d", "--name", stack + "-" + svc, "--pod", stack]
+    let mut a: [string] = ["-d", "--name", stack + "-" + svc, "--pod", stack, "--network-alias", svc]
     let simple: [string] = ["hostname|--hostname", "workdir|--workdir", "user|--user", "network|--network", "memory|--memory", "cpus|--cpus", "restart|--restart", "preset|--preset", "seccomp|--seccomp", "health_cmd|--health-cmd", "health_interval|--health-interval", "entrypoint|--entrypoint"]
     let mut i: int = 0
     while i < array_len(simple) is
@@ -60,7 +62,7 @@ fn service_argv(entries: [string], svc: string, stack: string) -> [string] is
         end
         i += 1
     end
-    let lists: [string] = ["env|-e", "volume|-v", "publish|-p", "label|-l", "cap_add|--cap-add", "cap_drop|--cap-drop"]
+    let lists: [string] = ["env|-e", "volume|-v", "publish|-p", "label|-l", "cap_add|--cap-add", "cap_drop|--cap-drop", "tmpfs|--tmpfs", "alias|--network-alias"]
     let mut k: int = 0
     while k < array_len(lists) is
         let vals: [string] = config::all(entries, svc, utils::head_before(lists[k], "|"))
@@ -86,8 +88,25 @@ fn service_argv(entries: [string], svc: string, stack: string) -> [string] is
     return a
 end
 
+;; Waits until every dependency with a health check passes it.
+fn wait_deps(s: store::Store, entries: [string], svc: string, stack: string) -> bool is
+    for dep in config::all(entries, svc, "depends_on") is
+        let id: string = ctr::container_find(s, stack + "-" + dep)
+        if id != "" && config::get(entries, dep, "health_cmd") != "" is
+            ui::info("waiting for " + dep + " to become healthy")
+            let limit: int = utils::now_unix() + utils::atoi(config::get_or(entries, dep, "health_timeout", "60"))
+            while ctrcmd::health_of(s, id) != "healthy" is
+                if utils::now_unix() > limit || !backend::is_running(s, id) is return false end
+                sleep_ms(1000)
+            end
+            db::meta_set(s, id, "health", "healthy")
+        end
+    end
+    return true
+end
+
 ;; hco up [-f FILE]
-pub fn cmd_up(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_up(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["-f", "--file"], false)
     let file: string = stack_file(p)
     if !file_exists(file) is return ui::fail_hint("stack file not found: " + file, "create hco.hk (see: hco help stack)") end
@@ -97,6 +116,7 @@ pub fn cmd_up(s: ctr::store::Store, argv: [string]) -> int is
     if bad != "" is return ui::fail("stack name: " + bad) end
     let order: [string] = ordered(entries)
     if array_len(order) == 0 is return ui::fail("no services in " + file) end
+    if array_len(order) != array_len(utils::without(config::sections(entries), "stack")) is return ui::fail("depends_on forms a cycle in " + file) end
     ui::title("stack " + stack)
     ui::out("  " + ui::muted(to_string(array_len(order)) + " services from " + file))
     if !db::pod_exists(s, stack) is
@@ -112,6 +132,9 @@ pub fn cmd_up(s: ctr::store::Store, argv: [string]) -> int is
         if config::get(entries, svc, "image") == "" is
             ui::error("service " + svc + " has no image")
             failed += 1
+        else if !wait_deps(s, entries, svc, stack) is
+            ui::error(svc + ": a dependency did not become healthy")
+            failed += 1
         else is
             let existing: string = ctr::container_find(s, name)
             if existing != "" is
@@ -126,8 +149,8 @@ pub fn cmd_up(s: ctr::store::Store, argv: [string]) -> int is
                     end
                 end
             else is
-                let pa = args::parse(service_argv(entries, svc, stack), container::run_valued(), true)
-                let id: string = container::create_from(s, pa, true)
+                let pa = args::parse(service_argv(entries, svc, stack), ctrcmd::run_valued(), true)
+                let id: string = ctrcmd::create_from(s, pa, true)
                 if id == "" is
                     failed += 1
                 else is
@@ -149,7 +172,7 @@ pub fn cmd_up(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco down [-f FILE] [-v]
-pub fn cmd_down(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_down(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["-f", "--file"], false)
     let file: string = stack_file(p)
     if !file_exists(file) is return ui::fail("stack file not found: " + file) end
