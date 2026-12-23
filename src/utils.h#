@@ -1,3 +1,7 @@
+using: 2027
+
+get [bit::container as ctr]
+
 extern static [c] is
     fn system(cmd: string) -> int
 end
@@ -262,6 +266,7 @@ end
 
 pub fn read(path: string) -> string is
     if !file_exists(path) is return "" end
+    if string_starts_with(path, "/proc/") || string_starts_with(path, "/sys/") is return shell("cat " + sq(path) + " 2>/dev/null") end
     return file_read(path)
 end
 
@@ -289,7 +294,7 @@ end
 ;; Names (not paths) of the entries of a directory, sorted.
 pub fn list_dir(path: string) -> [string] is
     if !dir_exists(path) is return [] end
-    return lines(capture("ls -1 " + sq(path) + " 2>/dev/null"))
+    return lines(capture("ls -1 " + sq(path) + " 2>/dev/null | grep -v '\\.tmp$'"))
 end
 
 pub fn dir_size(path: string) -> int is
@@ -309,27 +314,30 @@ pub fn kv_get(path: string, key: string) -> string is
     return ""
 end
 
-pub fn kv_set(path: string, key: string, value: string) is
-    let ls: [string] = lines(read(path))
+;; Writes through a temporary file, so readers never see half a file.
+fn replace_file(path: string, data: string) is
+    write_file(path + ".tmp", data)
+    quiet("mv -f " + sq(path + ".tmp") + " " + sq(path))
+end
+
+fn kv_update(path: string, key: string, value: string, keep: bool) is
+    mkdir_p(dirname(path))
+    let fd: int = ctr::lock_file(dirname(path) + "/.lock")
     let mut out: [string] = []
-    let mut i: int = 0
-    while i < array_len(ls) is
-        if head_before(ls[i], "=") != key is out = array_push(out, ls[i]) end
-        i += 1
+    for l in lines(read(path)) is
+        if head_before(l, "=") != key is out = array_push(out, l) end
     end
-    out = array_push(out, key + "=" + value)
-    write_file(path, join(out, "\n") + "\n")
+    if keep is out = array_push(out, key + "=" + string_replace(value, "\n", " ")) end
+    replace_file(path, join(out, "\n") + "\n")
+    ctr::unlock_file(fd)
+end
+
+pub fn kv_set(path: string, key: string, value: string) is
+    kv_update(path, key, value, true)
 end
 
 pub fn kv_del(path: string, key: string) is
-    let ls: [string] = lines(read(path))
-    let mut out: [string] = []
-    let mut i: int = 0
-    while i < array_len(ls) is
-        if head_before(ls[i], "=") != key is out = array_push(out, ls[i]) end
-        i += 1
-    end
-    write_file(path, join(out, "\n") + "\n")
+    kv_update(path, key, "", false)
 end
 
 pub fn eprint(msg: string) is
