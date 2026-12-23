@@ -1,29 +1,31 @@
-use "bit -> container" from "ctr"
-use "bit -> colors"
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
 
 mod utils
 mod ui
 mod args
 mod db
 
-pub fn dir(s: ctr::store::Store) -> string is
+pub fn dir(s: store::Store) -> string is
     return db::dir(s) + "/tls"
 end
 
-pub fn cert_path(s: ctr::store::Store) -> string is
+pub fn cert_path(s: store::Store) -> string is
     return utils::or_default(env_get("HCO_TLS_CERT"), dir(s) + "/server.crt")
 end
 
-pub fn key_path(s: ctr::store::Store) -> string is
+pub fn key_path(s: store::Store) -> string is
     return utils::or_default(env_get("HCO_TLS_KEY"), dir(s) + "/server.key")
 end
 
-pub fn present(s: ctr::store::Store) -> bool is
+pub fn present(s: store::Store) -> bool is
     return file_exists(cert_path(s)) && file_exists(key_path(s))
 end
 
 ;; hco tls init [--cn NAME] [--days N] [--force] | hco tls show
-pub fn cmd_tls(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_tls(s: store::Store, argv: [string]) -> int is
     if array_len(argv) == 0 is
         ui::title("hco tls")
         ui::help_cmd("init", "[--cn NAME]", "create a self-signed certificate")
@@ -49,7 +51,7 @@ pub fn cmd_tls(s: ctr::store::Store, argv: [string]) -> int is
     if argv[0] == "show" is
         if !present(s) is return ui::fail_hint("no certificate yet", "create one with: hco tls init") end
         ui::title("certificate")
-        write(utils::capture("openssl x509 -in " + utils::sq(cert_path(s)) + " -noout -subject -issuer -dates -fingerprint -sha256"))
+        writeln(utils::capture("openssl x509 -in " + utils::sq(cert_path(s)) + " -noout -subject -issuer -dates -fingerprint -sha256"))
         return 0
     end
     return ui::fail("unknown tls command: " + argv[0])
