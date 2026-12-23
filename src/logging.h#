@@ -1,4 +1,6 @@
-use "bit -> colors"
+using: 2027
+
+get [bit::colors]
 
 mod utils
 
@@ -26,13 +28,13 @@ fn emit(level: string, msg: string, to_term: bool) is
     utils::append_line(log_path(), utils::now_iso() + " [" + string_upper(level) + "] " + colors::strip(msg))
     if !to_term is return end
     if level == "debug" is
-        write(colors::theme::debug(msg))
+        writeln(colors::theme::debug(msg))
     else if level == "info" is
-        write(colors::theme::info(msg))
+        writeln(colors::theme::info(msg))
     else if level == "warn" is
-        write(colors::theme::warning(msg))
+        writeln(colors::theme::warning(msg))
     else is
-        write(colors::theme::error(msg))
+        writeln(colors::theme::error(msg))
     end
 end
 
