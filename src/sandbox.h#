@@ -1,3 +1,5 @@
+using: 2027
+
 mod utils
 
 pub fn presets() -> [string] is
@@ -7,8 +9,8 @@ end
 pub fn describe(name: string) -> string is
     if name == "default" is return "library defaults, no extra restrictions" end
     if name == "hardened" is return "read-only rootfs, all capabilities dropped, 512 pids" end
-    if name == "strict" is return "hardened + no network, 256m memory, 0.5 cpu" end
-    if name == "web" is return "hardened + NET_BIND_SERVICE, bridge network" end
+    if name == "strict" is return "hardened + strict seccomp, no network, 256m memory, 0.5 cpu" end
+    if name == "web" is return "hardened + what a web server needs to start and bind port 80" end
     if name == "batch" is return "128 pids, 1g memory, no network" end
     return "unknown preset"
 end
@@ -22,10 +24,10 @@ pub fn preset(name: string) -> [string] is
         return ["readonly=true", "pids=512", "+cap_drop=ALL"]
     end
     if name == "strict" is
-        return ["readonly=true", "pids=256", "network=none", "memory=256m", "cpus=0.5", "+cap_drop=ALL"]
+        return ["readonly=true", "pids=256", "network=none", "seccomp=strict", "memory=256m", "cpus=0.5", "+cap_drop=ALL"]
     end
     if name == "web" is
-        return ["readonly=true", "pids=512", "network=bridge", "+cap_drop=ALL", "+cap_add=NET_BIND_SERVICE"]
+        return ["readonly=true", "pids=512", "network=bridge", "+cap_drop=ALL", "+cap_add=NET_BIND_SERVICE", "+cap_add=CHOWN", "+cap_add=SETUID", "+cap_add=SETGID", "+tmpfs=/var/cache/nginx", "+tmpfs=/tmp", "+tmpfs=/run"]
     end
     if name == "batch" is
         return ["pids=128", "memory=1g", "network=none"]
