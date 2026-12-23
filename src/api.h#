@@ -1,5 +1,7 @@
-use "bit -> container" from "ctr"
-use "bit -> colors"
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
 
 mod utils
 mod ui
@@ -45,17 +47,17 @@ fn arr(items: [string]) -> string is
     return "[" + utils::join(items, ",") + "]"
 end
 
-fn container_json(s: ctr::store::Store, c: ctr::runtime::ContainerInfo) -> string is
+fn container_json(s: store::Store, c: runtime::ContainerInfo) -> string is
     return obj([field("id", js(c.ci_id)), field("name", js(c.ci_name)), field("image", js(c.ci_image)), field("status", js(c.ci_status)), field("pid", to_string(c.ci_pid)), field("exit_code", to_string(c.ci_exit)), field("ip", js(c.ci_ip)), field("created", js(c.ci_created)), field("command", js(c.ci_command)), field("pod", js(db::meta_get(s, c.ci_id, "pod"))), field("restart_policy", js(utils::or_default(db::meta_get(s, c.ci_id, "policy"), "no")))])
 end
 
 ;; ── Auth ─────────────────────────────────────────────────────────────────────
 
-pub fn token_path(s: ctr::store::Store) -> string is
+pub fn token_path(s: store::Store) -> string is
     return db::dir(s) + "/api.token"
 end
 
-pub fn token(s: ctr::store::Store) -> string is
+pub fn token(s: store::Store) -> string is
     let t: string = env_get("HCO_API_TOKEN")
     if t != "" is return t end
     return utils::read_trim(token_path(s))
@@ -64,12 +66,12 @@ end
 ;; ── Responses ────────────────────────────────────────────────────────────────
 
 fn respond(code: int, reason: string, ctype: string, body: string) is
-    write("HTTP/1.1 " + to_string(code) + " " + reason + "\r")
-    write("Content-Type: " + ctype + "\r")
-    write("Server: hco/" + system::version() + "\r")
-    write("Connection: close\r")
-    write("\r")
-    utils::run("printf '%s' " + utils::sq(body))
+    writeln("HTTP/1.1 " + to_string(code) + " " + reason + "\r")
+    writeln("Content-Type: " + ctype + "\r")
+    writeln("Server: hco/" + system::version() + "\r")
+    writeln("Connection: close\r")
+    writeln("\r")
+    write(body)
 end
 
 fn json(code: int, reason: string, body: string) is
@@ -92,14 +94,14 @@ end
 
 ;; ── Routing ──────────────────────────────────────────────────────────────────
 
-fn do_container(s: ctr::store::Store, method: string, id_ref: string, action: string, query: string) is
+fn do_container(s: store::Store, method: string, id_ref: string, action: string, query: string) is
     let id: string = ctr::container_find(s, id_ref)
     if id == "" is
         error(404, "Not Found", "no such container: " + id_ref)
         return
     end
     if action == "" && method == "GET" is
-        let all: [ctr::runtime::ContainerInfo] = ctr::container_list(s)
+        let all: [runtime::ContainerInfo] = ctr::container_list(s)
         let mut i: int = 0
         while i < array_len(all) is
             if all[i].ci_id == id is json(200, "OK", container_json(s, all[i])) end
@@ -149,7 +151,7 @@ fn do_container(s: ctr::store::Store, method: string, id_ref: string, action: st
     end
 end
 
-fn route(s: ctr::store::Store, method: string, path: string, query: string) is
+fn route(s: store::Store, method: string, path: string, query: string) is
     if path == "/version" && method == "GET" is
         json(200, "OK", obj([field("hco", js(system::version())), field("container", js(ctr::version()))]))
         return
@@ -159,7 +161,7 @@ fn route(s: ctr::store::Store, method: string, path: string, query: string) is
         return
     end
     if path == "/images" && method == "GET" is
-        let all: [ctr::image::ImageInfo] = ctr::image_list(s)
+        let all: [image::ImageInfo] = ctr::image_list(s)
         let mut out: [string] = []
         let mut i: int = 0
         while i < array_len(all) is
@@ -181,7 +183,7 @@ fn route(s: ctr::store::Store, method: string, path: string, query: string) is
         return
     end
     if path == "/containers" && method == "GET" is
-        let all2: [ctr::runtime::ContainerInfo] = ctr::container_list(s)
+        let all2: [runtime::ContainerInfo] = ctr::container_list(s)
         let want_all: bool = query_value(query, "all") == "1" || query_value(query, "all") == "true"
         let mut out3: [string] = []
         let mut j: int = 0
@@ -212,9 +214,56 @@ fn quoted(items: [string]) -> [string] is
     return out
 end
 
+;; POST /images/pull {"image": "..."}
+;; POST /containers  {"image", "name", "command": [], "env": [], "publish": [], "memory", "cpus", "restart", "start": true}
+;; Volumes and privileged mode are deliberately not reachable over the API.
+fn create_route(s: store::Store, path: string, body: string) is
+    let image: string = json_field(body, ".image // empty")
+    if image == "" || string_starts_with(image, "-") || string_contains(image, " ") is
+        error(400, "Bad Request", "a JSON body with a valid \"image\" is required")
+        return
+    end
+    if path == "/images/pull" is
+        if ctr::image_pull(s, image) == "" is
+            error(502, "Bad Gateway", "cannot pull " + image)
+        else is
+            json(200, "OK", obj([field("pulled", js(image))]))
+        end
+        return
+    end
+    let mut argv: [string] = ["create"]
+    for pair in ["name|--name", "memory|--memory", "cpus|--cpus", "restart|--restart"] is
+        let v: string = json_field(body, "." + utils::head_before(pair, "|") + " // empty")
+        if v != "" is argv = array_concat(argv, [utils::tail_after(pair, "|") + "=" + v]) end
+    end
+    for e in utils::lines(json_field(body, ".env[]?")) is argv = array_concat(argv, ["--env=" + e]) end
+    for port in utils::lines(json_field(body, ".publish[]?")) is argv = array_concat(argv, ["--publish=" + port]) end
+    argv = array_push(argv, image)
+    argv = array_concat(argv, utils::lines(json_field(body, ".command[]?")))
+    ;; a child process keeps the CLI's validation and messages out of the response
+    let mut cmd: string = utils::sq(self_path()) + " --no-color --root " + utils::sq(s.st_root)
+    for a in argv is cmd = cmd + " " + utils::sq(a) end
+    let out: [string] = utils::lines(utils::capture(cmd + " 2>&1"))
+    let last: string = if array_len(out) > 0 then out[array_len(out) - 1] else "" end
+    let id: string = ctr::container_find(s, last)
+    if id == "" is
+        error(400, "Bad Request", utils::join(out, " "))
+        return
+    end
+    if json_field(body, ".start // false") == "true" && ctr::container_start(s, id, false) != 0 is
+        error(500, "Internal Server Error", "created " + id + " but it did not start")
+        return
+    end
+    json(201, "Created", obj([field("id", js(id))]))
+end
+
+fn json_field(body: string, filter: string) -> string is
+    return utils::capture("printf '%s' " + utils::sq(body) + " | jq -r " + utils::sq(filter) + " 2>/dev/null")
+end
+
 ;; Handles exactly one HTTP request read from stdin. Used as `hco api-conn`.
-pub fn serve_conn(s: ctr::store::Store) -> int is
-    let first: string = string_trim(env_read_line())
+pub fn serve_conn(s: store::Store) -> int is
+    let first: string = string_trim(ctr::stdin_line())
     if first == "" is return 0 end
     let parts: [string] = string_split(first, " ")
     if array_len(parts) < 2 is
@@ -226,11 +275,13 @@ pub fn serve_conn(s: ctr::store::Store) -> int is
     let path: string = utils::head_before(target, "?")
     let query: string = utils::tail_after(target, "?")
     let mut auth: string = ""
+    let mut length: int = 0
     let mut guard: int = 0
     while guard < 100 is
-        let h: string = string_trim(env_read_line())
+        let h: string = string_trim(ctr::stdin_line())
         if h == "" is break end
         if string_starts_with(string_lower(h), "authorization:") is auth = string_trim(utils::tail_after(h, ":")) end
+        if string_starts_with(string_lower(h), "content-length:") is length = utils::atoi(string_trim(utils::tail_after(h, ":"))) end
         guard += 1
     end
     if path == "/health" is
@@ -243,12 +294,20 @@ pub fn serve_conn(s: ctr::store::Store) -> int is
         return 0
     end
     if tok != "" && auth != "Bearer " + tok is
-        write("HTTP/1.1 401 Unauthorized\r")
-        write("WWW-Authenticate: Bearer\r")
-        write("Content-Type: application/json\r")
-        write("Connection: close\r")
-        write("\r")
-        write(obj([field("error", js("missing or wrong bearer token"))]))
+        writeln("HTTP/1.1 401 Unauthorized\r")
+        writeln("WWW-Authenticate: Bearer\r")
+        writeln("Content-Type: application/json\r")
+        writeln("Connection: close\r")
+        writeln("\r")
+        writeln(obj([field("error", js("missing or wrong bearer token"))]))
+        return 0
+    end
+    if length > 65536 is
+        error(413, "Payload Too Large", "body is limited to 64 KiB")
+        return 0
+    end
+    if method == "POST" && (path == "/containers" || path == "/images/pull") is
+        create_route(s, path, if length > 0 then ctr::stdin_bytes(length) else "" end)
         return 0
     end
     route(s, method, path, query)
@@ -258,17 +317,17 @@ end
 ;; ── Launcher ─────────────────────────────────────────────────────────────────
 
 fn self_path() -> string is
-    let w: string = utils::capture("command -v hco 2>/dev/null")
+    let w: string = utils::capture("readlink /proc/$PPID/exe 2>/dev/null")
     if w != "" is return w end
     return "hco"
 end
 
 ;; hco api token [--rotate]
-fn cmd_token(s: ctr::store::Store, argv: [string]) -> int is
+fn cmd_token(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, [], false)
     if file_exists(token_path(s)) && !args::flag(p, ["--rotate"]) is
         ui::title("API token")
-        write(utils::read_trim(token_path(s)))
+        writeln(utils::read_trim(token_path(s)))
         ui::hint("rotate with: hco api token --rotate")
         return 0
     end
@@ -277,12 +336,12 @@ fn cmd_token(s: ctr::store::Store, argv: [string]) -> int is
     utils::write_file(token_path(s), t + "\n")
     utils::quiet("chmod 600 " + utils::sq(token_path(s)))
     ui::success("new API token written to " + colors::bold(token_path(s)))
-    write(t)
+    writeln(t)
     return 0
 end
 
 ;; hco serve [--bind HOST:PORT | --unix PATH] [--tls]
-pub fn cmd_serve(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_serve(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["--bind", "--unix", "--tls-cert", "--tls-key"], false)
     if !utils::tool_exists("socat") is return ui::fail_hint("socat is required to serve the API", "install it, or use the systemd socket unit (services/hco-api.socket)") end
     if token(s) == "" is
@@ -310,7 +369,7 @@ pub fn cmd_serve(s: ctr::store::Store, argv: [string]) -> int is
     return utils::run("socat TCP-LISTEN:" + port + ",bind=" + host + ",reuseaddr,fork " + handler)
 end
 
-pub fn cmd_api(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_api(s: store::Store, argv: [string]) -> int is
     if array_len(argv) > 0 && argv[0] == "token" is return cmd_token(s, args::argv_tail(argv, 1)) end
     ui::title("hco api")
     ui::help_cmd("token", "[--rotate]", "show or rotate the bearer token")
