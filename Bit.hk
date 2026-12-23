@@ -1,6 +1,6 @@
 [package]
 -> name        => hco
--> version     => 2.0.0
+-> version     => 0.4.0
 -> description => HackerOS Containers: container manager with pods, stacks, seccomp, REST API and a colourful CLI, built on the container and colors libraries
 -> authors     => ["HackerOS Team <hackeros068@gmail.com>"]
 -> license     => MIT
@@ -9,7 +9,7 @@
 -> lang        => h#
 
 [edition]
--> edition => 2026
+-> edition => 2027
 
 [layout]
 -> src => src
@@ -21,7 +21,8 @@
 -> profile => release
 
 [dependencies]
--> container => newest
+-> container
+--> path => ../container
 -> colors    => newest
 
 [commands]
