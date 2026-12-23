@@ -21,8 +21,7 @@
 -> profile => release
 
 [dependencies]
--> container
---> path => ../container
+-> container => newest
 -> colors    => newest
 
 [commands]
