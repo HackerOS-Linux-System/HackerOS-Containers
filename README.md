@@ -11,6 +11,10 @@ On top of them hco adds pods, restart policies, hardening presets, seccomp profi
 
 ## Build
 
+Needs the H# **edition 2027** toolchain, `g++` and the libseccomp headers and static library (`apt install libseccomp-dev`). Runtime tools: `util-linux`, `iproute2`, `iptables`; `jq` and `socat` for the API.
+
+`Bit.hk` takes the `container` library from `../container` (keep both directories side by side), because this version of hco needs the changes made there.
+
 ```sh
 bit build          # reads Bit.hk, installs container + colors, builds a static binary
 cache/build/release/hco doctor
@@ -42,19 +46,33 @@ hco inspect web
 | stacks | `up` / `down` with a `.hk` file ([example](examples/hco.hk)) |
 | security | `preset ls / show`, `seccomp ls / show / install / run` |
 | service | `serve`, `api token`, `tls init / show`, `metrics` |
-| system | `doctor` `info` `df` `events` `config` `system prune` `completion bash|zsh|fish` `version` |
+| system | `generate systemd` `doctor` `info` `df` `events` `config` `system prune` `completion bash|zsh|fish` `version` |
 
 Global options: `--root DIR`, `--driver vfs|overlay`, `--no-color`.
 
 ### Run options
 
-`-d --rm --name --hostname -w -u -e -v -p -m --cpus --pids-limit --cpu-shares --read-only --privileged --network bridge|host|none --entrypoint --cap-add --cap-drop -l --env-file --restart no|on-failure|always|unless-stopped --pod --preset --health-cmd --health-interval --seccomp`
+`-d -it --tmpfs PATH[:SIZE] --network-alias NAME --rm --name --hostname -w -u -e -v -p -m --cpus --pids-limit --cpu-shares --read-only --privileged --network bridge|host|none|slirp --entrypoint --cap-add --cap-drop -l --env-file --restart no|on-failure|always|unless-stopped --pod --preset --health-cmd --health-interval --seccomp`
 
 Presets (`hco preset ls`): `hardened` (read-only rootfs, all capabilities dropped, 512 pids), `strict`, `web`, `batch`.
 
 ### Restart policies
 
-Policies are applied by `hco supervise` (`hco supervise --once` for cron, or the `hco-supervisor.service` unit).
+Policies are applied by `hco supervise` (`hco supervise --once` for cron, or the `hco-supervisor.service` unit). Restarts back off exponentially (2 s up to 5 min). The supervisor also runs health checks every `--health-interval` seconds; three failures in a row restart a container that has a restart policy.
+
+### Seccomp
+
+Containers get the `default` profile (libseccomp) unless they are `--privileged`. Choose with `--seccomp default|strict|no-network|unconfined|NAME|FILE.json`. `exec` uses the same filter. Custom OCI JSON profiles may list syscall names only; rules with `args` are rejected.
+
+### Pods and names
+
+Containers of one pod or stack reach each other by container name and `--network-alias` (kept in `/etc/hosts`). `hco pod create NAME --share-net -p 8080:80` also gives them one network namespace (localhost); ports are then published on the pod.
+
+### systemd
+
+```sh
+hco generate systemd web > /etc/systemd/system/hco-web.service
+```
 
 ### Stack files
 
@@ -73,7 +91,7 @@ Policies are applied by `hco supervise` (`hco supervise --once` for cron, or the
 -> depends_on => db
 ```
 
-`hco up` creates a pod named after the stack and starts the services in dependency order. The pre-2026 `key = value` form is still read.
+`hco up` creates a pod named after the stack and starts the services in dependency order, waiting for dependencies that have a `health_cmd` (`health_timeout`, default 60 s). Services find each other by service name. The pre-2026 `key = value` form is still read.
 
 ## REST API
 
@@ -85,7 +103,7 @@ hco serve --bind 127.0.0.1:7443    # needs socat; add --tls after `hco tls init`
 curl -H "Authorization: Bearer $(hco api token | tail -1)" http://127.0.0.1:7443/containers?all=1
 ```
 
-Endpoints: `GET /health` (no auth) `/version` `/metrics` `/containers` `/containers/<id>` `/containers/<id>/logs` `/images` `/pods`, `POST /containers/<id>/start|stop|restart|kill`, `DELETE /containers/<id>`.
+Endpoints: `GET /health` (no auth) `/version` `/metrics` `/containers` `/containers/<id>` `/containers/<id>/logs` `/images` `/pods`, `POST /containers/<id>/start|stop|restart|kill`, `POST /images/pull` (`{"image":"alpine"}`), `POST /containers` (`image`, `name`, `command`, `env`, `publish`, `memory`, `cpus`, `restart`, `start`; no volumes or privileged mode), `DELETE /containers/<id>`.
 
 With systemd: install `services/hco-api.socket` and `services/hco-api@.service` (socket activation, `Accept=yes`).
 
@@ -100,11 +118,11 @@ src/main.h#       dispatcher, help
 src/ui.h#         colors-based CLI toolkit (banner, tables, badges, bars)
 src/args.h#       argument parser
 src/backend.h#    store helpers on top of the container library
-src/container.h#  lifecycle, ps, logs, exec, inspect, health, supervisor
-src/image.h#      image commands
-src/pod.h#  volume.h#  network.h#  cni.h#  stack.h#  config.h#
+src/ctrcmd.h#     lifecycle, ps, logs, exec, inspect, health, supervisor
+src/imgcmd.h#     image commands
+src/pod.h#  volume.h#  netcmd.h#  cni.h#  stack.h#  config.h#
 src/metrics.h#    stats, top, Prometheus
-src/seccomp.h#  sandbox.h#  tls.h#  api.h#  system.h#
+src/seccmd.h#  sandbox.h#  tls.h#  api.h#  system.h#  generate.h#
 src/db.h#  validation.h#  logging.h#  utils.h#
 services/         systemd units
 examples/hco.hk   example stack
@@ -113,4 +131,5 @@ examples/hco.hk   example stack
 ## Notes
 
 * Most operations need root (mounts, cgroups, bridge networking); `hco doctor` shows what is available.
-* The built-in runtime does not install seccomp filters. `hco seccomp run ID --profile NAME` runs a created container through `crun`/`runc` with a profile patched into its OCI bundle (needs `jq`).
+* `hco seccomp run ID` runs a created container through `crun`/`runc`; it needs `--driver vfs`.
+* Rootless mode (`--network slirp`, needs `pasta` or `slirp4netns`; cgroup v2 delegation for limits) is experimental and untested.
