@@ -1,5 +1,7 @@
-use "bit -> container" from "ctr"
-use "bit -> colors"
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
 
 mod utils
 mod ui
@@ -34,7 +36,7 @@ pub fn available() -> bool is
     return utils::tool_exists("cnitool") && utils::is_dir(conf_dir())
 end
 
-fn netns_of(s: ctr::store::Store, id: string) -> string is
+fn netns_of(s: store::Store, id: string) -> string is
     let pid: int = ctr::container_pid(s, id)
     if pid <= 0 is return "" end
     return "/proc/" + to_string(pid) + "/ns/net"
@@ -45,7 +47,7 @@ fn cni_env() -> string is
 end
 
 ;; hco network attach NETWORK CONTAINER | detach NETWORK CONTAINER
-pub fn attach(s: ctr::store::Store, net: string, ref_text: string, detach: bool) -> int is
+pub fn attach(s: store::Store, net: string, ref_text: string, detach: bool) -> int is
     if !available() is return ui::fail_hint("CNI is not set up on this host", "install cnitool and put network configs into " + conf_dir()) end
     if !utils::has(networks(), net) is return ui::fail("no CNI network named " + net + " (see: hco network ls)") end
     let id: string = backend::resolve(s, ref_text)
