@@ -1,5 +1,7 @@
-use "bit -> container" from "ctr"
-use "bit -> colors"
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
 
 mod utils
 mod ui
@@ -11,7 +13,7 @@ mod sandbox
 
 fn usage() -> int is
     ui::title("hco pod")
-    ui::help_cmd("create", "NAME [opts]", "new pod (--network --memory --cpus --restart --preset)")
+    ui::help_cmd("create", "NAME [opts]", "new pod (--share-net -p --network --memory --cpus --restart --preset)")
     ui::help_cmd("ls", "", "list pods")
     ui::help_cmd("inspect", "NAME", "show pod defaults and members")
     ui::help_cmd("start", "NAME", "start every member")
@@ -22,8 +24,8 @@ fn usage() -> int is
     return 0
 end
 
-fn create(s: ctr::store::Store, argv: [string]) -> int is
-    let p = args::parse(argv, ["--network", "--memory", "--cpus", "--restart", "--preset"], false)
+fn create(s: store::Store, argv: [string]) -> int is
+    let p = args::parse(argv, ["--network", "--memory", "--cpus", "--restart", "--preset", "-p", "--publish"], false)
     let name: string = args::pos_at(p, 0)
     let bad: string = validation::name(name)
     if bad != "" is return ui::fail("pod name: " + bad) end
@@ -36,7 +38,16 @@ fn create(s: ctr::store::Store, argv: [string]) -> int is
     if pol != "" && validation::restart_policy(pol) != "" is return ui::fail(validation::restart_policy(pol)) end
     let pre: string = args::get(p, ["--preset"])
     if pre != "" && !sandbox::known(pre) is return ui::fail("unknown preset " + pre) end
+    let shared: bool = args::flag(p, ["--share-net"])
+    let ports: [string] = args::all(p, ["-p", "--publish"])
+    if !shared && array_len(ports) > 0 is return ui::fail("-p on a pod needs --share-net") end
+    if shared && net != "" && net != "bridge" is return ui::fail("--share-net uses the bridge network") end
+    for port in ports is
+        if validation::publish(port) != "" is return ui::fail(validation::publish(port)) end
+    end
     db::pod_set(s, name, "created", to_string(utils::now_unix()))
+    if shared is db::pod_set(s, name, "share_net", "true") end
+    if array_len(ports) > 0 is db::pod_set(s, name, "publish", utils::join(ports, ",")) end
     if net != "" is db::pod_set(s, name, "network", net) end
     if mem != "" is db::pod_set(s, name, "memory", mem) end
     if args::get(p, ["--cpus"]) != "" is db::pod_set(s, name, "cpus", args::get(p, ["--cpus"])) end
@@ -48,7 +59,7 @@ fn create(s: ctr::store::Store, argv: [string]) -> int is
     return 0
 end
 
-fn ls(s: ctr::store::Store) -> int is
+fn ls(s: store::Store) -> int is
     let pods: [string] = db::pod_names(s)
     if array_len(pods) == 0 is
         ui::info("no pods")
@@ -72,7 +83,7 @@ fn ls(s: ctr::store::Store) -> int is
     return 0
 end
 
-fn inspect(s: ctr::store::Store, name: string) -> int is
+fn inspect(s: store::Store, name: string) -> int is
     if !db::pod_exists(s, name) is return ui::fail("no such pod: " + name) end
     ui::title("pod " + name)
     ui::kv("Network", utils::or_default(db::pod_get(s, name, "network"), "bridge"))
@@ -88,13 +99,13 @@ fn inspect(s: ctr::store::Store, name: string) -> int is
     end
     let mut i: int = 0
     while i < array_len(m) is
-        write("  " + colors::util::pad_right(colors::bold(backend::name_of(s, m[i])), 24) + ui::status_badge(ctr::container_status(s, m[i])))
+        writeln("  " + colors::util::pad_right(colors::bold(backend::name_of(s, m[i])), 24) + ui::status_badge(ctr::container_status(s, m[i])))
         i += 1
     end
     return 0
 end
 
-fn each_member(s: ctr::store::Store, name: string, act: string) -> int is
+fn each_member(s: store::Store, name: string, act: string) -> int is
     if !db::pod_exists(s, name) is return ui::fail("no such pod: " + name) end
     let m: [string] = db::pod_members(s, name)
     if array_len(m) == 0 is
@@ -128,7 +139,7 @@ fn each_member(s: ctr::store::Store, name: string, act: string) -> int is
     return 0
 end
 
-fn remove(s: ctr::store::Store, argv: [string]) -> int is
+fn remove(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, [], false)
     let name: string = args::pos_at(p, 0)
     if !db::pod_exists(s, name) is return ui::fail("no such pod: " + name) end
@@ -142,6 +153,7 @@ fn remove(s: ctr::store::Store, argv: [string]) -> int is
         db::meta_drop(s, m[i])
         i += 1
     end
+    ctr::netns_remove(s, name)
     db::pod_drop(s, name)
     db::event(s, "pod", name, "remove")
     ui::success("pod " + colors::bold(name) + " removed")
@@ -149,7 +161,7 @@ fn remove(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco pod <subcommand> ...
-pub fn cmd_pod(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_pod(s: store::Store, argv: [string]) -> int is
     if array_len(argv) == 0 is return usage() end
     let sub: string = argv[0]
     let rest: [string] = args::argv_tail(argv, 1)
