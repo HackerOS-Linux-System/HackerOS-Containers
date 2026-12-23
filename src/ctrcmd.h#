@@ -1,5 +1,7 @@
-use "bit -> container" from "ctr"
-use "bit -> colors"
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
 
 mod utils
 mod ui
@@ -8,9 +10,10 @@ mod backend
 mod db
 mod validation
 mod sandbox
+mod seccmd
 
 pub fn run_valued() -> [string] is
-    return ["--name", "--hostname", "-h", "-w", "--workdir", "-u", "--user", "--network", "--net", "-m", "--memory", "--cpus", "--pids-limit", "--cpu-shares", "-e", "--env", "-v", "--volume", "-p", "--publish", "--entrypoint", "--cap-add", "--cap-drop", "-l", "--label", "--restart", "--pod", "--preset", "--seccomp", "--health-cmd", "--health-interval", "--env-file", "--rootfs"]
+    return ["--name", "--hostname", "-h", "-w", "--workdir", "-u", "--user", "--network", "--net", "-m", "--memory", "--cpus", "--pids-limit", "--cpu-shares", "-e", "--env", "-v", "--volume", "-p", "--publish", "--entrypoint", "--cap-add", "--cap-drop", "-l", "--label", "--restart", "--pod", "--preset", "--seccomp", "--health-cmd", "--health-interval", "--env-file", "--rootfs", "--tmpfs", "--network-alias"]
 end
 
 ;; Validates every flag of `run` / `create`; returns "" or the first problem.
@@ -61,12 +64,15 @@ fn check_flags(p: args::Parsed) -> string is
     end
     let pre: string = args::get(p, ["--preset"])
     if pre != "" && !sandbox::known(pre) is return "unknown preset '" + pre + "' (see: hco preset ls)" end
+    for t in args::all(p, ["--tmpfs"]) is
+        if !string_starts_with(t, "/") || string_contains(t, "..") is return "--tmpfs: '" + t + "' must be an absolute path" end
+    end
     return ""
 end
 
 ;; Creates a container from parsed `run` flags: positional 0 is the image,
 ;; the rest the command. Returns the container id, or "" after printing why.
-pub fn create_from(s: ctr::store::Store, p: args::Parsed, quiet_out: bool) -> string is
+pub fn create_from(s: store::Store, p: args::Parsed, quiet_out: bool) -> string is
     let image: string = args::pos_at(p, 0)
     let ibad: string = validation::image_ref(image)
     if ibad != "" is
@@ -83,6 +89,12 @@ pub fn create_from(s: ctr::store::Store, p: args::Parsed, quiet_out: bool) -> st
     if pod != "" && !db::pod_exists(s, pod) is
         ui::error("no such pod: " + pod)
         ui::hint("create it first: hco pod create " + pod)
+        return ""
+    end
+    let shared: bool = pod != "" && db::pod_get(s, pod, "share_net") == "true"
+    if shared && array_len(args::all(p, ["-p", "--publish"])) > 0 is
+        ui::error("pod " + pod + " shares one network: publish ports on the pod")
+        ui::hint("hco pod create NAME --share-net -p 8080:80")
         return ""
     end
     if !ctr::image_exists(s, image) is
@@ -133,9 +145,31 @@ pub fn create_from(s: ctr::store::Store, p: args::Parsed, quiet_out: bool) -> st
     if args::flag(p, ["--read-only"]) is o = ctr::set_option(o, "readonly", "true") end
     if args::flag(p, ["--privileged"]) is o = ctr::set_option(o, "privileged", "true") end
     if args::flag(p, ["--rm"]) is o = ctr::set_option(o, "rm", "true") end
-    if args::flag(p, ["-d", "--detach"]) is o = ctr::set_option(o, "detach", "true") end
+    if args::flag(p, ["-d", "--detach", "-dit", "-itd"]) is o = ctr::set_option(o, "detach", "true") end
 
-    let repeat: [string] = ["-e|env", "--env|env", "-v|volume", "--volume|volume", "-p|publish", "--publish|publish", "--entrypoint|entrypoint", "--cap-add|cap_add", "--cap-drop|cap_drop", "-l|label", "--label|label"]
+    if pod != "" is
+        o = ctr::set_option(o, "group", pod)
+        if shared is
+            o = ctr::set_option(o, "netns", pod)
+            o = ctr::set_option(o, "network", "bridge")
+            for port in string_split(db::pod_get(s, pod, "publish"), ",") is
+                if port != "" is o = ctr::add_option(o, "publish", port) end
+            end
+        end
+    end
+    if args::flag(p, ["-t", "--tty", "-it", "-ti"]) is o = ctr::set_option(o, "tty", "true") end
+    let mut sec: string = args::get(p, ["--seccomp"])
+    if sec != "" is
+        let spec_text: string = seccmd::spec_for(s, sec)
+        if !ctr::seccomp_valid(spec_text) is
+            ui::error("unknown or unsupported seccomp profile: " + sec)
+            ui::hint("see: hco seccomp ls")
+            return ""
+        end
+        o = ctr::set_option(o, "seccomp", spec_text)
+    end
+
+    let repeat: [string] = ["--tmpfs|tmpfs", "--network-alias|alias", "-e|env", "--env|env", "-v|volume", "--volume|volume", "-p|publish", "--publish|publish", "--entrypoint|entrypoint", "--cap-add|cap_add", "--cap-drop|cap_drop", "-l|label", "--label|label"]
     let mut ri: int = 0
     while ri < array_len(repeat) is
         let rf: string = utils::head_before(repeat[ri], "|")
@@ -173,11 +207,12 @@ pub fn create_from(s: ctr::store::Store, p: args::Parsed, quiet_out: bool) -> st
     if policy == "" && pod != "" is policy = db::pod_get(s, pod, "restart") end
     db::meta_set(s, id, "policy", utils::or_default(policy, "no"))
     db::meta_set(s, id, "image", image)
+    if args::flag(p, ["--rm"]) is db::meta_set(s, id, "rm", "1") end
     db::meta_set(s, id, "created", to_string(utils::now_unix()))
     if pod != "" is db::meta_set(s, id, "pod", pod) end
     if pre != "" is db::meta_set(s, id, "preset", pre) end
-    let sec: string = args::get(p, ["--seccomp"])
-    if sec != "" is db::meta_set(s, id, "seccomp", sec) end
+    if sec == "" && pre == "strict" is sec = "strict" end
+    db::meta_set(s, id, "seccomp", utils::or_default(sec, if args::flag(p, ["--privileged"]) then "unconfined" else "default" end))
     let hc: string = args::get(p, ["--health-cmd"])
     if hc != "" is
         db::meta_set(s, id, "health_cmd", hc)
@@ -188,34 +223,37 @@ pub fn create_from(s: ctr::store::Store, p: args::Parsed, quiet_out: bool) -> st
 end
 
 ;; hco run [options] IMAGE [COMMAND...]
-pub fn cmd_run(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_run(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, run_valued(), true)
-    let detach: bool = args::flag(p, ["-d", "--detach"])
+    let detach: bool = args::flag(p, ["-d", "--detach", "-dit", "-itd"])
     let id: string = create_from(s, p, detach)
     if id == "" is return 1 end
     db::event(s, "container", utils::short_id(id), "start")
     if detach is
         let rc: int = ctr::container_start(s, id, false)
         if rc != 0 is return ui::fail("container " + utils::short_id(id) + " did not start (see: hco logs " + utils::short_id(id) + ")") end
-        write(utils::short_id(id))
+        writeln(utils::short_id(id))
         return 0
     end
     let code: int = ctr::container_start(s, id, true)
     db::event(s, "container", utils::short_id(id), "exit " + to_string(code))
+    if args::flag(p, ["--rm"]) is
+        if ctr::container_remove(s, id, true) is db::meta_drop(s, id) end
+    end
     return code
 end
 
 ;; hco create [options] IMAGE [COMMAND...]
-pub fn cmd_create(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_create(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, run_valued(), true)
     let id: string = create_from(s, p, false)
     if id == "" is return 1 end
-    write(utils::short_id(id))
+    writeln(utils::short_id(id))
     return 0
 end
 
 ;; Runs `act` over every named container. act: start|stop|restart|kill|rm
-fn each(s: ctr::store::Store, names: [string], act: string, timeout: int, sig: string, force: bool) -> int is
+fn each(s: store::Store, names: [string], act: string, timeout: int, sig: string, force: bool) -> int is
     if array_len(names) == 0 is return ui::fail("usage: hco " + act + " CONTAINER...") end
     let mut failed: int = 0
     let mut i: int = 0
@@ -240,7 +278,11 @@ fn each(s: ctr::store::Store, names: [string], act: string, timeout: int, sig: s
                 if good is db::meta_drop(s, id) end
             end
             if good && (act == "stop" || act == "kill") is db::meta_set(s, id, "user_stopped", "1") end
-            if good && (act == "start" || act == "restart") is db::meta_set(s, id, "user_stopped", "0") end
+            if good && (act == "start" || act == "restart") is
+                db::meta_set(s, id, "user_stopped", "0")
+                db::meta_set(s, id, "restarts", "0")
+                db::meta_set(s, id, "restart_at", "0")
+            end
             if good is
                 ui::success(act + " " + colors::bold(utils::or_default(names[i], label)) + " " + colors::theme::muted(label))
                 db::event(s, "container", label, act)
@@ -255,21 +297,21 @@ fn each(s: ctr::store::Store, names: [string], act: string, timeout: int, sig: s
     return 0
 end
 
-pub fn cmd_start(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_start(s: store::Store, argv: [string]) -> int is
     return each(s, argv, "start", 10, "TERM", false)
 end
 
-pub fn cmd_stop(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_stop(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["-t", "--time"], false)
     return each(s, args::pos(p), "stop", utils::atoi(utils::or_default(args::get(p, ["-t", "--time"]), "10")), "TERM", false)
 end
 
-pub fn cmd_restart(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_restart(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["-t", "--time"], false)
     return each(s, args::pos(p), "restart", utils::atoi(utils::or_default(args::get(p, ["-t", "--time"]), "10")), "TERM", false)
 end
 
-pub fn cmd_kill(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_kill(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["-s", "--signal"], false)
     let sig: string = utils::or_default(args::get(p, ["-s", "--signal"]), "KILL")
     let bad: string = validation::signal(sig)
@@ -277,7 +319,7 @@ pub fn cmd_kill(s: ctr::store::Store, argv: [string]) -> int is
     return each(s, args::pos(p), "kill", 0, sig, false)
 end
 
-pub fn cmd_rm(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_rm(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, [], false)
     return each(s, args::pos(p), "rm", 0, "", args::flag(p, ["-f", "--force"]))
 end
@@ -290,23 +332,23 @@ fn cmd_cell(c: string) -> string is
 end
 
 ;; hco ps [-a] [-q] [--pod NAME]
-pub fn cmd_ps(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_ps(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["--pod", "--status"], false)
     let all: bool = args::flag(p, ["-a", "--all"])
     let pod: string = args::get(p, ["--pod"])
     let want: string = args::get(p, ["--status"])
-    let list: [ctr::runtime::ContainerInfo] = ctr::container_list(s)
+    let list: [runtime::ContainerInfo] = ctr::container_list(s)
     let mut t = ui::table(["ID", "NAME", "IMAGE", "STATUS", "POD", "IP", "COMMAND"])
     let mut shown: int = 0
     let mut i: int = 0
     while i < array_len(list) is
-        let c: ctr::runtime::ContainerInfo = list[i]
+        let c: runtime::ContainerInfo = list[i]
         let keep_state: bool = all || c.ci_status == "running"
         let keep_pod: bool = pod == "" || db::meta_get(s, c.ci_id, "pod") == pod
         let keep_status: bool = want == "" || c.ci_status == want
         if keep_state && keep_pod && keep_status is
             if args::flag(p, ["-q", "--quiet"]) is
-                write(utils::short_id(c.ci_id))
+                writeln(utils::short_id(c.ci_id))
             else is
                 let mut st: string = ui::status_badge(c.ci_status)
                 if c.ci_status == "exited" is st = st + colors::theme::muted(" (" + to_string(c.ci_exit) + ")") end
@@ -330,7 +372,7 @@ end
 ;; ── logs / exec / wait / inspect ─────────────────────────────────────────────
 
 ;; hco logs [-f] [--tail N] CONTAINER
-pub fn cmd_logs(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_logs(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["--tail", "-n"], false)
     let id: string = backend::resolve(s, args::pos_at(p, 0))
     if id == "" is return 1 end
@@ -340,57 +382,61 @@ pub fn cmd_logs(s: ctr::store::Store, argv: [string]) -> int is
         return utils::run("tail -n " + to_string(n) + " -f " + utils::sq(s.st_root + "/containers/" + id + "/console.log"))
     end
     if tail > 0 is
-        write(ctr::container_logs_tail(s, id, tail))
+        writeln(ctr::container_logs_tail(s, id, tail))
     else is
-        write(ctr::container_logs(s, id))
+        writeln(ctr::container_logs(s, id))
     end
     return 0
 end
 
 ;; hco exec [-e K=V] [-u USER] [-w DIR] CONTAINER COMMAND...
-pub fn cmd_exec(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_exec(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["-e", "--env", "-u", "--user", "-w", "--workdir"], true)
     let id: string = backend::resolve(s, args::pos_at(p, 0))
     if id == "" is return 1 end
     let cmd: [string] = args::rest_from(p, 1)
     if array_len(cmd) == 0 is return ui::fail("usage: hco exec [options] CONTAINER COMMAND...") end
     if !backend::is_running(s, id) is return ui::fail("container " + utils::short_id(id) + " is not running") end
-    return ctr::container_exec(s, id, cmd, args::all(p, ["-e", "--env"]), args::get(p, ["-u", "--user"]), args::get(p, ["-w", "--workdir"]))
+    let envs: [string] = args::all(p, ["-e", "--env"])
+    let who: string = args::get(p, ["-u", "--user"])
+    let wd: string = args::get(p, ["-w", "--workdir"])
+    if args::flag(p, ["-t", "--tty", "-it", "-ti"]) is return ctr::container_exec_tty(s, id, cmd, envs, who, wd) end
+    return ctr::container_exec(s, id, cmd, envs, who, wd)
 end
 
-pub fn cmd_wait(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_wait(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["--timeout"], false)
     let id: string = backend::resolve(s, args::pos_at(p, 0))
     if id == "" is return 1 end
     let code: int = ctr::container_wait(s, id, utils::atoi(utils::or_default(args::get(p, ["--timeout"]), "0")) * 1000)
-    write(to_string(code))
+    writeln(to_string(code))
     return 0
 end
 
 ;; hco rename OLD NEW
-pub fn cmd_rename(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_rename(s: store::Store, argv: [string]) -> int is
     if array_len(argv) != 2 is return ui::fail("usage: hco rename CONTAINER NEW_NAME") end
     let bad: string = validation::name(argv[1])
     if bad != "" is return ui::fail(bad) end
     let id: string = backend::resolve(s, argv[0])
     if id == "" is return 1 end
-    if ctr::container_find(s, argv[1]) != "" is return ui::fail("the name " + argv[1] + " is already in use") end
+    if ctr::container_name_taken(s, argv[1]) is return ui::fail("the name " + argv[1] + " is already in use") end
     utils::kv_set(s.st_root + "/containers/" + id + "/state", "name", argv[1])
     ui::success(argv[0] + " " + colors::theme::muted("→") + " " + colors::bold(argv[1]))
     return 0
 end
 
 ;; hco inspect CONTAINER [--raw]
-pub fn cmd_inspect(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_inspect(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, [], false)
     let id: string = backend::resolve(s, args::pos_at(p, 0))
     if id == "" is return 1 end
     if args::flag(p, ["--raw"]) is
         let raw: string = ctr::container_inspect(s, id)
         if utils::tool_exists("jq") is
-            write(utils::capture("printf '%s' " + utils::sq(raw) + " | jq ."))
+            writeln(utils::capture("printf '%s' " + utils::sq(raw) + " | jq ."))
         else is
-            write(raw)
+            writeln(raw)
         end
         return 0
     end
@@ -417,9 +463,9 @@ pub fn cmd_inspect(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco prune — removes every stopped container.
-pub fn cmd_prune(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_prune(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, [], false)
-    let list: [ctr::runtime::ContainerInfo] = ctr::container_list(s)
+    let list: [runtime::ContainerInfo] = ctr::container_list(s)
     let mut victims: [string] = []
     let mut i: int = 0
     while i < array_len(list) is
@@ -450,7 +496,7 @@ end
 ;; ── health + supervision ─────────────────────────────────────────────────────
 
 ;; Runs the container's health command. Returns "healthy", "unhealthy" or "none".
-pub fn health_of(s: ctr::store::Store, id: string) -> string is
+pub fn health_of(s: store::Store, id: string) -> string is
     let hc: string = db::meta_get(s, id, "health_cmd")
     if hc == "" is return "none" end
     if !backend::is_running(s, id) is return "unhealthy" end
@@ -460,7 +506,7 @@ pub fn health_of(s: ctr::store::Store, id: string) -> string is
 end
 
 ;; hco health CONTAINER
-pub fn cmd_health(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_health(s: store::Store, argv: [string]) -> int is
     if array_len(argv) != 1 is return ui::fail("usage: hco health CONTAINER") end
     let id: string = backend::resolve(s, argv[0])
     if id == "" is return 1 end
@@ -470,44 +516,81 @@ pub fn cmd_health(s: ctr::store::Store, argv: [string]) -> int is
         ui::hint("set one with: hco run --health-cmd 'curl -f localhost' ...")
         return 0
     end
-    write(ui::status_badge(h))
+    writeln(ui::status_badge(h))
     if h == "healthy" is return 0 end
     return 1
 end
 
-;; One supervision pass: restart containers whose policy says so.
-;; Returns the number of restarts performed.
-pub fn supervise_once(s: ctr::store::Store) -> int is
-    let list: [ctr::runtime::ContainerInfo] = ctr::container_list(s)
-    let mut n: int = 0
+;; Seconds to wait before restart number `count` + 1: 0, 2, 4 ... 300.
+pub fn backoff(count: int) -> int is
+    if count <= 0 is return 0 end
+    let mut wait: int = 1
     let mut i: int = 0
-    while i < array_len(list) is
-        let c: ctr::runtime::ContainerInfo = list[i]
+    while i < count && wait < 300 is
+        wait = wait * 2
+        i += 1
+    end
+    return utils::min_int(wait, 300)
+end
+
+;; Runs a due health check of a running container. Returns true when it failed
+;; three times in a row and the container should be restarted.
+fn check_health(s: store::Store, id: string, name: string) -> bool is
+    if db::meta_get(s, id, "health_cmd") == "" is return false end
+    let now: int = utils::now_unix()
+    if now < utils::atoi(db::meta_get(s, id, "health_next")) is return false end
+    db::meta_set(s, id, "health_next", to_string(now + utils::max_int(1, utils::atoi(db::meta_get(s, id, "health_interval")))))
+    let h: string = health_of(s, id)
+    db::meta_set(s, id, "health", h)
+    let fails: int = if h == "healthy" then 0 else utils::atoi(db::meta_get(s, id, "health_fails")) + 1 end
+    db::meta_set(s, id, "health_fails", to_string(fails))
+    if h == "healthy" is db::meta_set(s, id, "restarts", "0") end
+    if fails < 3 is return false end
+    db::meta_set(s, id, "health_fails", "0")
+    db::event(s, "container", utils::short_id(id), "unhealthy")
+    ui::info(name + " is unhealthy")
+    return true
+end
+
+;; One supervision pass: health checks, then restarts that the policy asks for.
+;; Returns the number of restarts performed.
+pub fn supervise_once(s: store::Store) -> int is
+    let mut n: int = 0
+    for c in ctr::container_list(s) is
+        if c.ci_status == "exited" && db::meta_get(s, c.ci_id, "rm") == "1" is
+            if ctr::container_remove(s, c.ci_id, true) is db::meta_drop(s, c.ci_id) end
+        end
         let pol: string = db::meta_get(s, c.ci_id, "policy")
+        let restartable: bool = pol == "always" || pol == "unless-stopped" || pol == "on-failure"
+        if c.ci_status == "running" is
+            if check_health(s, c.ci_id, c.ci_name) && restartable is ctr::container_stop(s, c.ci_id, 10) end
+        end
         let stopped_by_user: bool = db::meta_get(s, c.ci_id, "user_stopped") == "1"
-        if c.ci_status == "exited" && !stopped_by_user is
-            let restart: bool = pol == "always" || pol == "unless-stopped" || (pol == "on-failure" && c.ci_exit != 0)
-            if restart is
-                let count: int = utils::atoi(db::meta_get(s, c.ci_id, "restarts")) + 1
-                db::meta_set(s, c.ci_id, "restarts", to_string(count))
+        if ctr::container_status(s, c.ci_id) == "exited" && !stopped_by_user is
+            let failed: bool = ctr::container_exit_code(s, c.ci_id) != 0 || db::meta_get(s, c.ci_id, "health") == "unhealthy"
+            let count: int = utils::atoi(db::meta_get(s, c.ci_id, "restarts"))
+            let now: int = utils::now_unix()
+            if (pol == "always" || pol == "unless-stopped" || (pol == "on-failure" && failed)) && now >= utils::atoi(db::meta_get(s, c.ci_id, "restart_at")) is
+                db::meta_set(s, c.ci_id, "restarts", to_string(count + 1))
+                db::meta_set(s, c.ci_id, "restart_at", to_string(now + backoff(count + 1)))
+                db::meta_set(s, c.ci_id, "health", "starting")
                 if ctr::container_start(s, c.ci_id, false) == 0 is
-                    db::event(s, "container", utils::short_id(c.ci_id), "auto-restart #" + to_string(count) + " (policy " + pol + ")")
-                    ui::info("restarted " + colors::bold(c.ci_name) + " " + colors::theme::muted("(policy " + pol + ", #" + to_string(count) + ")"))
+                    db::event(s, "container", utils::short_id(c.ci_id), "auto-restart #" + to_string(count + 1) + " (policy " + pol + ")")
+                    ui::info("restarted " + colors::bold(c.ci_name) + " " + colors::theme::muted("(policy " + pol + ", #" + to_string(count + 1) + ")"))
                     n += 1
                 end
             end
         end
-        i += 1
     end
     return n
 end
 
 ;; hco supervise [--interval SECONDS] [--once]
-pub fn cmd_supervise(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_supervise(s: store::Store, argv: [string]) -> int is
     let p = args::parse(argv, ["--interval"], false)
     let every: int = utils::atoi(utils::or_default(args::get(p, ["--interval"]), "5"))
     if args::flag(p, ["--once"]) is
-        write(to_string(supervise_once(s)))
+        writeln(to_string(supervise_once(s)))
         return 0
     end
     ui::info("supervising restart policies every " + to_string(every) + "s — Ctrl-C to stop")
