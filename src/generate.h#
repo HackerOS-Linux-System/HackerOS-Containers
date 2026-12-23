@@ -1,0 +1,25 @@
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
+
+mod utils
+mod ui
+mod args
+mod backend
+
+fn unit(name: string, exe: string, root: string) -> string is
+    let base: string = exe + " --root " + root + " "
+    return "[Unit]\nDescription=hco container " + name + "\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=" + base + "start " + name + "\nExecStop=" + base + "stop " + name + "\n\n[Install]\nWantedBy=multi-user.target\n"
+end
+
+;; hco generate systemd CONTAINER
+pub fn cmd_generate(s: store::Store, argv: [string]) -> int is
+    if array_len(argv) != 2 || argv[0] != "systemd" is return ui::fail("usage: hco generate systemd CONTAINER") end
+    let id: string = backend::resolve(s, argv[1])
+    if id == "" is return 1 end
+    let name: string = utils::or_default(backend::name_of(s, id), utils::short_id(id))
+    if string_contains(s.st_root, " ") is return ui::fail("the store path must not contain spaces") end
+    ui::out(unit(name, "/usr/bin/hco", s.st_root))
+    return 0
+end
