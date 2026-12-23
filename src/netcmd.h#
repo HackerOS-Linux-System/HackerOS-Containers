@@ -1,5 +1,7 @@
-use "bit -> container" from "ctr"
-use "bit -> colors"
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
 
 mod utils
 mod ui
@@ -20,7 +22,7 @@ fn bridge_name() -> string is
     return utils::or_default(env_get("CONTAINER_BRIDGE"), "container0")
 end
 
-pub fn cmd_network(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_network(s: store::Store, argv: [string]) -> int is
     if array_len(argv) == 0 is return usage() end
     let sub: string = argv[0]
     if sub == "ls" || sub == "list" is
@@ -60,7 +62,7 @@ pub fn cmd_network(s: ctr::store::Store, argv: [string]) -> int is
 end
 
 ;; hco port CONTAINER — published ports.
-pub fn cmd_port(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_port(s: store::Store, argv: [string]) -> int is
     if array_len(argv) != 1 is return ui::fail("usage: hco port CONTAINER") end
     let id: string = backend::resolve(s, argv[0])
     if id == "" is return 1 end
@@ -72,7 +74,7 @@ pub fn cmd_port(s: ctr::store::Store, argv: [string]) -> int is
     let specs: [string] = string_split(ports, ",")
     let mut i: int = 0
     while i < array_len(specs) is
-        write("  " + colors::bold(specs[i]))
+        writeln("  " + colors::bold(specs[i]))
         i += 1
     end
     return 0
