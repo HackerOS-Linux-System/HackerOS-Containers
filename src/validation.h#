@@ -1,3 +1,5 @@
+using: 2027
+
 mod utils
 
 fn all_in(s: string, allowed: string) -> bool is
@@ -88,7 +90,7 @@ pub fn restart_policy(p: string) -> string is
 end
 
 pub fn network_mode(m: string) -> string is
-    if m == "bridge" || m == "host" || m == "none" is return "" end
+    if m == "bridge" || m == "host" || m == "none" || m == "slirp" is return "" end
     return "network must be bridge, host or none"
 end
 
