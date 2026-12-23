@@ -1,61 +1,63 @@
-use "bit -> container" from "ctr"
+using: 2027
+
+get [bit::container as ctr]
 
 mod utils
 
-pub fn dir(s: ctr::store::Store) -> string is
+pub fn dir(s: store::Store) -> string is
     return s.st_root + "/hco"
 end
 
-pub fn meta_path(s: ctr::store::Store, id: string) -> string is
+pub fn meta_path(s: store::Store, id: string) -> string is
     return dir(s) + "/meta/" + id
 end
 
-pub fn pod_path(s: ctr::store::Store, pod: string) -> string is
+pub fn pod_path(s: store::Store, pod: string) -> string is
     return dir(s) + "/pods/" + pod
 end
 
-pub fn events_path(s: ctr::store::Store) -> string is
+pub fn events_path(s: store::Store) -> string is
     return dir(s) + "/events.log"
 end
 
 ;; ── Per-container metadata ───────────────────────────────────────────────────
 
-pub fn meta_get(s: ctr::store::Store, id: string, key: string) -> string is
+pub fn meta_get(s: store::Store, id: string, key: string) -> string is
     return utils::kv_get(meta_path(s, id), key)
 end
 
-pub fn meta_set(s: ctr::store::Store, id: string, key: string, value: string) is
+pub fn meta_set(s: store::Store, id: string, key: string, value: string) is
     utils::kv_set(meta_path(s, id), key, value)
 end
 
-pub fn meta_drop(s: ctr::store::Store, id: string) is
+pub fn meta_drop(s: store::Store, id: string) is
     utils::rm_rf(meta_path(s, id))
 end
 
 ;; ── Pods ─────────────────────────────────────────────────────────────────────
 
-pub fn pod_names(s: ctr::store::Store) -> [string] is
+pub fn pod_names(s: store::Store) -> [string] is
     return utils::list_dir(dir(s) + "/pods")
 end
 
-pub fn pod_exists(s: ctr::store::Store, pod: string) -> bool is
+pub fn pod_exists(s: store::Store, pod: string) -> bool is
     return file_exists(pod_path(s, pod))
 end
 
-pub fn pod_get(s: ctr::store::Store, pod: string, key: string) -> string is
+pub fn pod_get(s: store::Store, pod: string, key: string) -> string is
     return utils::kv_get(pod_path(s, pod), key)
 end
 
-pub fn pod_set(s: ctr::store::Store, pod: string, key: string, value: string) is
+pub fn pod_set(s: store::Store, pod: string, key: string, value: string) is
     utils::kv_set(pod_path(s, pod), key, value)
 end
 
-pub fn pod_drop(s: ctr::store::Store, pod: string) is
+pub fn pod_drop(s: store::Store, pod: string) is
     utils::rm_rf(pod_path(s, pod))
 end
 
 ;; Ids of the containers that belong to `pod` (meta pod=<name>).
-pub fn pod_members(s: ctr::store::Store, pod: string) -> [string] is
+pub fn pod_members(s: store::Store, pod: string) -> [string] is
     let all: [string] = utils::list_dir(dir(s) + "/meta")
     let mut out: [string] = []
     let mut i: int = 0
@@ -68,12 +70,12 @@ end
 
 ;; ── Events ───────────────────────────────────────────────────────────────────
 
-pub fn event(s: ctr::store::Store, kind: string, object: string, message: string) is
+pub fn event(s: store::Store, kind: string, object: string, message: string) is
     utils::append_line(events_path(s), to_string(utils::now_unix()) + "|" + kind + "|" + object + "|" + message)
 end
 
 ;; The last `n` events as raw lines.
-pub fn events_tail(s: ctr::store::Store, n: int) -> [string] is
+pub fn events_tail(s: store::Store, n: int) -> [string] is
     if !file_exists(events_path(s)) is return [] end
     return utils::lines(utils::capture("tail -n " + to_string(n) + " " + utils::sq(events_path(s))))
 end
