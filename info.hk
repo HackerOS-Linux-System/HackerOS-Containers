@@ -1,14 +1,19 @@
-// curl
-// systemd
+[metadata]
+-> name    => hackeros-containers
+-> version => 1.0.0
+-> authors => HackerOS Team
+-> license => see upstream
+-> tags    => "hackeros"
+-> bins.hco => "bin/hco"
 
-^> curl -L "https://github.com/HackerOS-Linux-System/HackerOS-Containers/releases/latest/download/hco" -o /usr/bin/hco
-^> chmod a+x /usr/bin/hco
-^> /usr/bin/hco completion bash > /etc/bash_completion.d/hco
-^> mkdir -p /etc/cni/net.d
-^> mkdir -p /etc/hco
-^> mkdir -p /var/lib/container
-^> mkdir -p /var/log/hco
-^> curl -sSL https://raw.githubusercontent.com/HackerOS-Linux-System/HackerOS-Containers/main/services/hco-api@.service -o /etc/systemd/system/hco-api@.service
-^> curl -sSL https://raw.githubusercontent.com/HackerOS-Linux-System/HackerOS-Containers/main/services/hco-api.socket -o /etc/systemd/system/hco-api.socket
-^> curl -sSL https://raw.githubusercontent.com/HackerOS-Linux-System/HackerOS-Containers/main/services/hco-supervisor.service -o /etc/systemd/system/hco-supervisor.service
-^> systemctl daemon-reload
+[description]
+-> summary => HackerOS Containers (hco)
+
+[specs]
+-> arch => x86_64
+
+[sandbox]
+-> disabled => true
+
+[recipe]
+-> asset.n1 => "https://github.com/HackerOS-Linux-System/HackerOS-Containers/releases/latest/download/hco e133dbe7a420fb3ef23a5ef42742c01b1588363386a2fef4823020c4de45f771 bin/hco"
