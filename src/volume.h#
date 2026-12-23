@@ -1,5 +1,7 @@
-use "bit -> container" from "ctr"
-use "bit -> colors"
+using: 2027
+
+get [bit::container as ctr]
+get [bit::colors]
 
 mod utils
 mod ui
@@ -7,13 +9,13 @@ mod args
 mod validation
 mod db
 
-fn vol_dir(s: ctr::store::Store, name: string) -> string is
+fn vol_dir(s: store::Store, name: string) -> string is
     return s.st_root + "/volumes/" + name
 end
 
 ;; True when any container's configuration mentions the volume.
-fn in_use(s: ctr::store::Store, name: string) -> bool is
-    let all: [ctr::runtime::ContainerInfo] = ctr::container_list(s)
+fn in_use(s: store::Store, name: string) -> bool is
+    let all: [runtime::ContainerInfo] = ctr::container_list(s)
     let mut i: int = 0
     while i < array_len(all) is
         if string_contains(ctr::container_inspect(s, all[i].ci_id), "/volumes/" + name) is return true end
@@ -32,7 +34,7 @@ fn usage() -> int is
     return 0
 end
 
-pub fn cmd_volume(s: ctr::store::Store, argv: [string]) -> int is
+pub fn cmd_volume(s: store::Store, argv: [string]) -> int is
     if array_len(argv) == 0 is return usage() end
     let sub: string = argv[0]
     let names: [string] = args::argv_tail(argv, 1)
