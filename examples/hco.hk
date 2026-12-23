@@ -8,6 +8,7 @@
 -> restart => always
 -> memory => 512m
 -> health_cmd => pg_isready -U postgres
+-> health_timeout => 90
 
 [web]
 -> image => nginx:alpine
