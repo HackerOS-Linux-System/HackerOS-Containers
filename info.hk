@@ -1,13 +1,14 @@
 [metadata]
 -> name    => hackeros-containers
--> version => 1.0.0
+-> version => 0.4.0
 -> authors => HackerOS Team
--> license => see upstream
--> tags    => "hackeros"
+-> license => MIT
+-> tags    => "containers, oci, hackeros"
 -> bins.hco => "bin/hco"
 
 [description]
 -> summary => HackerOS Containers (hco)
+-> long    => Menedżer kontenerów: obrazy OCI, pody, stosy deklaratywne i własne natywne środowisko uruchomieniowe.
 
 [specs]
 -> arch => x86_64
@@ -16,4 +17,4 @@
 -> disabled => true
 
 [recipe]
--> asset.n1 => "https://github.com/HackerOS-Linux-System/HackerOS-Containers/releases/latest/download/hco e133dbe7a420fb3ef23a5ef42742c01b1588363386a2fef4823020c4de45f771 bin/hco"
+-> asset.n1 => "https://github.com/HackerOS-Linux-System/HackerOS-Containers/releases/download/v0.4/hco e586d9c7782dd085e52b6199452768a6b59d17badc2dd425a39d1a32d019bab6 bin/hco"
