@@ -1,0 +1,133 @@
+using: 2027
+
+;; Features Isolator needs that the container library has no option for:
+;; `ps --format json`, `commit`, `--device` and `--shm-size`.
+
+get [bit::container as ctr]
+get [bit::colors]
+
+mod utils
+mod ui
+mod args
+mod backend
+mod db
+
+;; ── --device / --shm-size ────────────────────────────────────────────────────
+
+;; "" when `d` is a usable device path (a node or a directory of nodes).
+pub fn check_device(d: string) -> string is
+    if !string_starts_with(d, "/dev/") || string_contains(d, "..") || string_contains(d, ":") || string_contains(d, " ") is
+        return "--device: '" + d + "' must be a path under /dev"
+    end
+    if utils::quiet("test -e " + utils::sq(d)) != 0 is return "--device: " + d + " does not exist" end
+    return ""
+end
+
+pub fn check_shm(size: string) -> string is
+    let n: int = string_len(size)
+    let mut i: int = 0
+    while i < n is
+        let ch: string = string_at(size, i)
+        if !string_contains("0123456789", ch) && !(i == n - 1 && i > 0 && string_contains("kmgKMG", ch)) is
+            return "--shm-size: '" + size + "' is not a size such as 512m or 1g"
+        end
+        i += 1
+    end
+    return ""
+end
+
+;; The library mounts a fresh tmpfs on /dev after the volumes, so host devices
+;; cannot be passed as volumes. The nodes are recreated by the container's
+;; stage.sh instead, on every start, owned by the container's user.
+;; `user` is "uid[:gid]" ("" = root).
+pub fn add_devices(s: store::Store, id: string, devices: [string], user: string) -> bool is
+    if array_len(devices) == 0 is return true end
+    let path: string = s.st_root + "/containers/" + id + "/stage.sh"
+    let script: string = utils::read(path)
+    let marker: string = "h mkdir -p \"$ROOT/.po\""
+    if !string_contains(script, marker) is return false end
+    let mut owner: string = "0:0"
+    if utils::is_number(utils::head_before(user, ":")) is
+        let uid: string = utils::head_before(user, ":")
+        let mut gid: string = uid
+        if string_contains(user, ":") && utils::is_number(utils::tail_after(user, ":")) is gid = utils::tail_after(user, ":") end
+        owner = uid + ":" + gid
+    end
+    let mut add: string = ""
+    for d in devices is
+        add = add + "for n in $(find " + utils::sq(d) + " -type c 2>/dev/null); do h mkdir -p \"$ROOT${n%/*}\"; [ -e \"$ROOT$n\" ] || h mknod \"$ROOT$n\" c $(stat -c '0x%t 0x%T' \"$n\"); h chown " + owner + " \"$ROOT$n\"; h chmod 660 \"$ROOT$n\"; done\n"
+    end
+    file_write(path, string_replace(script, marker, add + marker))
+    return true
+end
+
+;; ── ps --format json ─────────────────────────────────────────────────────────
+
+fn js(v: string) -> string is
+    let mut t: string = string_replace(v, "\\", "\\\\")
+    t = string_replace(t, "\"", "\\\"")
+    t = string_replace(t, "\n", "\\n")
+    t = string_replace(t, "\t", "\\t")
+    return "\"" + t + "\""
+end
+
+pub fn container_json(s: store::Store, id: string, name: string, image: string, status: string, with_size: bool) -> string is
+    let mut out: string = "{\"Id\":" + js(id) + ",\"Names\":[" + js(name) + "],\"Image\":" + js(image) + ",\"State\":" + js(status) + ",\"Status\":" + js(status)
+    if with_size is
+        let size: string = utils::capture("du -shx " + utils::sq(s.st_root + "/containers/" + id) + " 2>/dev/null | cut -f1")
+        out = out + ",\"Size\":" + js(size)
+    end
+    return out + "}"
+end
+
+;; ── commit ───────────────────────────────────────────────────────────────────
+
+;; The lowerdir list of an overlay container, taken from its stage.sh.
+fn overlay_lowers(stage: string) -> string is
+    let at: int = string_find(stage, "-o lowerdir=")
+    if at < 0 is return "" end
+    let rest: string = string_slice(stage, at + 12, string_len(stage))
+    return utils::head_before(rest, ",upperdir=")
+end
+
+;; hco commit CONTAINER IMAGE — saves the container's filesystem as an image.
+;; Volumes and tmpfs mounts are not part of it.
+pub fn cmd_commit(s: store::Store, argv: [string]) -> int is
+    if array_len(argv) != 2 is return ui::fail("usage: hco commit CONTAINER IMAGE") end
+    let id: string = backend::resolve(s, argv[0])
+    if id == "" is return 1 end
+    let dir: string = s.st_root + "/containers/" + id
+    let mode: string = utils::kv_get(dir + "/state", "mode")
+    let work: string = utils::capture("mktemp -d " + utils::sq(s.st_root + "/commit.XXXXXX"))
+    if work == "" is return ui::fail("commit: cannot create a temporary directory") end
+    let tarball: string = work + "/rootfs.tar"
+    let mut root: string = dir + "/rootfs"
+    let mut mounted: bool = false
+    if mode == "overlay" is
+        let lowers: string = overlay_lowers(utils::read(dir + "/stage.sh"))
+        root = work + "/merged"
+        utils::quiet("mkdir -p " + utils::sq(root))
+        if lowers == "" || utils::quiet("mount -t overlay overlay -o " + utils::sq("lowerdir=" + dir + "/upper:" + lowers) + " " + utils::sq(root)) != 0 is
+            utils::rm_rf(work)
+            return ui::fail("commit: cannot assemble the container filesystem")
+        end
+        mounted = true
+    else if mode != "vfs" is
+        utils::rm_rf(work)
+        return ui::fail("commit: not supported for a container with an external rootfs")
+    end
+    let rc: int = utils::run("tar -C " + utils::sq(root) + " --numeric-owner --exclude=./.po -cf " + utils::sq(tarball) + " .")
+    if mounted && utils::quiet("umount " + utils::sq(root)) != 0 is
+        return ui::fail("commit: could not unmount " + root + " (left in place)")
+    end
+    let mut image_id: string = ""
+    if rc == 0 is
+        let cfg = ctr::image_config(s, utils::kv_get(dir + "/state", "image"))
+        image_id = ctr::image_import_with(s, tarball, argv[1], cfg)
+    end
+    utils::rm_rf(work)
+    if image_id == "" is return ui::fail("commit: could not save " + argv[1]) end
+    db::event(s, "container", utils::short_id(id), "commit " + argv[1])
+    ui::success(argv[0] + " " + colors::theme::muted("→") + " " + colors::bold(argv[1]))
+    return 0
+end
