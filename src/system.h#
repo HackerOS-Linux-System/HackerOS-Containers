@@ -24,7 +24,7 @@ fn rb() -> string is
 end
 
 pub fn commands() -> [string] is
-    return ["run", "create", "start", "stop", "restart", "kill", "rm", "ps", "logs", "exec", "inspect", "top", "stats", "wait", "rename", "port", "health", "prune", "supervise", "images", "pull", "rmi", "tag", "history", "build", "save", "load", "import", "push", "login", "logout", "image", "pod", "volume", "network", "seccomp", "up", "down", "generate", "serve", "api", "tls", "doctor", "info", "df", "events", "metrics", "config", "preset", "completion", "version", "help"]
+    return ["run", "create", "start", "stop", "restart", "kill", "rm", "ps", "logs", "exec", "inspect", "commit", "top", "stats", "wait", "rename", "port", "health", "prune", "supervise", "images", "pull", "rmi", "tag", "history", "build", "save", "load", "import", "push", "login", "logout", "image", "pod", "volume", "network", "seccomp", "up", "down", "generate", "serve", "api", "tls", "doctor", "info", "df", "events", "metrics", "config", "preset", "completion", "version", "help"]
 end
 
 ;; hco version
