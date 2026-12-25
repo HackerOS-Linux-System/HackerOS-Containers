@@ -11,9 +11,10 @@ mod db
 mod validation
 mod sandbox
 mod seccmd
+mod extras
 
 pub fn run_valued() -> [string] is
-    return ["--name", "--hostname", "-h", "-w", "--workdir", "-u", "--user", "--network", "--net", "-m", "--memory", "--cpus", "--pids-limit", "--cpu-shares", "-e", "--env", "-v", "--volume", "-p", "--publish", "--entrypoint", "--cap-add", "--cap-drop", "-l", "--label", "--restart", "--pod", "--preset", "--seccomp", "--health-cmd", "--health-interval", "--env-file", "--rootfs", "--tmpfs", "--network-alias"]
+    return ["--name", "--hostname", "-h", "-w", "--workdir", "-u", "--user", "--network", "--net", "-m", "--memory", "--cpus", "--pids-limit", "--cpu-shares", "-e", "--env", "-v", "--volume", "-p", "--publish", "--entrypoint", "--cap-add", "--cap-drop", "-l", "--label", "--restart", "--pod", "--preset", "--seccomp", "--health-cmd", "--health-interval", "--env-file", "--rootfs", "--tmpfs", "--network-alias", "--device", "--shm-size"]
 end
 
 ;; Validates every flag of `run` / `create`; returns "" or the first problem.
@@ -66,6 +67,15 @@ fn check_flags(p: args::Parsed) -> string is
     if pre != "" && !sandbox::known(pre) is return "unknown preset '" + pre + "' (see: hco preset ls)" end
     for t in args::all(p, ["--tmpfs"]) is
         if !string_starts_with(t, "/") || string_contains(t, "..") is return "--tmpfs: '" + t + "' must be an absolute path" end
+    end
+    for d in args::all(p, ["--device"]) is
+        let b7: string = extras::check_device(d)
+        if b7 != "" is return b7 end
+    end
+    let shm: string = args::get(p, ["--shm-size"])
+    if shm != "" is
+        let b8: string = extras::check_shm(shm)
+        if b8 != "" is return b8 end
     end
     return ""
 end
@@ -195,12 +205,19 @@ pub fn create_from(s: store::Store, p: args::Parsed, quiet_out: bool) -> string 
             ei += 1
         end
     end
+    let shm_size: string = args::get(p, ["--shm-size"])
+    if shm_size != "" is o = ctr::add_option(o, "tmpfs", "/dev/shm:" + shm_size) end
     o = ctr::set_command(o, args::rest_from(p, 1))
 
     let id: string = ctr::container_create(s, o)
     if id == "" is
         ui::error("the library could not create the container")
         ui::hint("check the host with: hco doctor")
+        return ""
+    end
+    if !extras::add_devices(s, id, args::all(p, ["--device"]), args::get(p, ["-u", "--user"])) is
+        ui::error("this version of the container library cannot take --device")
+        ctr::container_remove(s, id, true)
         return ""
     end
     let mut policy: string = args::get(p, ["--restart"])
@@ -331,13 +348,33 @@ fn cmd_cell(c: string) -> string is
     return colors::theme::muted(t)
 end
 
-;; hco ps [-a] [-q] [--pod NAME]
+;; hco ps [-a] [-q] [-s] [--pod NAME] [--filter name=X] [--format json]
 pub fn cmd_ps(s: store::Store, argv: [string]) -> int is
-    let p = args::parse(argv, ["--pod", "--status"], false)
+    let p = args::parse(argv, ["--pod", "--status", "--filter", "--format"], false)
     let all: bool = args::flag(p, ["-a", "--all"])
     let pod: string = args::get(p, ["--pod"])
     let want: string = args::get(p, ["--status"])
+    let filter: string = args::get(p, ["--filter"])
+    if filter != "" && !string_starts_with(filter, "name=") is return ui::fail("only --filter name=NAME is supported") end
+    let only: string = utils::tail_after(filter, "=")
+    let format: string = args::get(p, ["--format"])
+    if format != "" && format != "json" is return ui::fail("only --format json is supported") end
     let list: [runtime::ContainerInfo] = ctr::container_list(s)
+    if format == "json" is
+        let mut rows: [string] = []
+        for c in list is
+            if (all || c.ci_status == "running") && (filter == "" || c.ci_name == only) && (want == "" || c.ci_status == want) && (pod == "" || db::meta_get(s, c.ci_id, "pod") == pod) is
+                rows = array_push(rows, extras::container_json(s, c.ci_id, c.ci_name, c.ci_image, c.ci_status, args::flag(p, ["-s", "--size"])))
+            end
+        end
+        let mut body: string = ""
+        for row in rows is
+            if body != "" is body = body + "," end
+            body = body + row
+        end
+        writeln("[" + body + "]")
+        return 0
+    end
     let mut t = ui::table(["ID", "NAME", "IMAGE", "STATUS", "POD", "IP", "COMMAND"])
     let mut shown: int = 0
     let mut i: int = 0
@@ -346,7 +383,7 @@ pub fn cmd_ps(s: store::Store, argv: [string]) -> int is
         let keep_state: bool = all || c.ci_status == "running"
         let keep_pod: bool = pod == "" || db::meta_get(s, c.ci_id, "pod") == pod
         let keep_status: bool = want == "" || c.ci_status == want
-        if keep_state && keep_pod && keep_status is
+        if keep_state && keep_pod && keep_status && (filter == "" || c.ci_name == only) is
             if args::flag(p, ["-q", "--quiet"]) is
                 writeln(utils::short_id(c.ci_id))
             else is
