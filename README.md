@@ -38,7 +38,7 @@ hco inspect web
 
 | area | commands |
 |---|---|
-| containers | `run` `create` `start` `stop` `restart` `kill` `rm` `ps` `logs` `exec` `inspect` `top` `stats` `wait` `rename` `port` `health` `prune` `supervise` |
+| containers | `run` `create` `start` `stop` `restart` `kill` `rm` `ps` `logs` `exec` `inspect` `commit` `top` `stats` `wait` `rename` `port` `health` `prune` `supervise` |
 | images | `images` `pull` `build` `rmi` `tag` `history` `save` `load` `import` `push` `login` `logout` `image …` |
 | pods | `pod create / ls / inspect / start / stop / restart / rm`, `hco run --pod NAME` |
 | volumes | `volume create / ls / inspect / rm / prune` (`-v name:/path`) |
@@ -48,11 +48,13 @@ hco inspect web
 | service | `serve`, `api token`, `tls init / show`, `metrics` |
 | system | `generate systemd` `doctor` `info` `df` `events` `config` `system prune` `completion bash|zsh|fish` `version` |
 
-Global options: `--root DIR`, `--driver vfs|overlay`, `--no-color`.
+Global options (before the command): `--root DIR`, `--driver vfs|overlay`, `--no-color`.
+
+`hco ps --format json [-s] [--filter name=NAME]` prints machine-readable output; `hco commit CONTAINER IMAGE` saves a container as an image (volumes and tmpfs are left out). Isolator uses both.
 
 ### Run options
 
-`-d -it --tmpfs PATH[:SIZE] --network-alias NAME --rm --name --hostname -w -u -e -v -p -m --cpus --pids-limit --cpu-shares --read-only --privileged --network bridge|host|none|slirp --entrypoint --cap-add --cap-drop -l --env-file --restart no|on-failure|always|unless-stopped --pod --preset --health-cmd --health-interval --seccomp`
+`-d -it --device /dev/PATH --shm-size SIZE --tmpfs PATH[:SIZE] --network-alias NAME --rm --name --hostname -w -u -e -v -p -m --cpus --pids-limit --cpu-shares --read-only --privileged --network bridge|host|none|slirp --entrypoint --cap-add --cap-drop -l --env-file --restart no|on-failure|always|unless-stopped --pod --preset --health-cmd --health-interval --seccomp`
 
 Presets (`hco preset ls`): `hardened` (read-only rootfs, all capabilities dropped, 512 pids), `strict`, `web`, `batch`.
 
