@@ -25,6 +25,7 @@ mod system
 mod tls
 mod api
 mod generate
+mod extras
 
 extern static [c] is
     fn exit(code: int)
@@ -41,7 +42,8 @@ fn help_all() -> int is
     ui::help_cmd("restart", "CONTAINER...", "stop, then start")
     ui::help_cmd("kill", "CONTAINER...", "send a signal (-s SIG)")
     ui::help_cmd("rm", "CONTAINER...", "remove (-f to force)")
-    ui::help_cmd("ps", "[-a] [-q]", "list containers (--pod, --status)")
+    ui::help_cmd("ps", "[-a] [-q]", "list containers (--pod, --status, --format json)")
+    ui::help_cmd("commit", "CONTAINER IMAGE", "save a container's filesystem as an image")
     ui::help_cmd("logs", "CONTAINER", "console output (-f, --tail N)")
     ui::help_cmd("exec", "CONTAINER CMD...", "run a command inside (-it -e -u -w)")
     ui::help_cmd("inspect", "CONTAINER", "details (--raw for JSON)")
@@ -144,6 +146,7 @@ fn dispatch(s: store::Store, cmd: string, rest: [string]) -> int is
     if cmd == "ps" || cmd == "ls" is return ctrcmd::cmd_ps(s, rest) end
     if cmd == "logs" is return ctrcmd::cmd_logs(s, rest) end
     if cmd == "exec" is return ctrcmd::cmd_exec(s, rest) end
+    if cmd == "commit" is return extras::cmd_commit(s, rest) end
     if cmd == "inspect" is return ctrcmd::cmd_inspect(s, rest) end
     if cmd == "wait" is return ctrcmd::cmd_wait(s, rest) end
     if cmd == "rename" is return ctrcmd::cmd_rename(s, rest) end
@@ -202,7 +205,9 @@ fn main() is
     let mut i: int = 0
     while i < array_len(argv) is
         let a: string = argv[i]
-        if a == "--no-color" is
+        if array_len(kept) > 0 is
+            kept = array_push(kept, a)
+        else if a == "--no-color" is
             ui::disable_color()
         else if a == "--root" && i + 1 < array_len(argv) is
             root = argv[i + 1]
